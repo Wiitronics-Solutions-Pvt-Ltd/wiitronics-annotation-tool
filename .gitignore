@@ -1,0 +1,21 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+backend/.env
+
+# Secrets
+backend/secrets/
+
+# Python environments
+.venv/
+.venv_old/
+backend/.venv/
+backend/.venv_old/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Debug output
+backend/debug_predictions/

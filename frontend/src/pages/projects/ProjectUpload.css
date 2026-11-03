@@ -1,0 +1,153 @@
+
+.project-upload-page {
+  max-width: 1050px;
+  margin: 0 auto;
+  padding: 32px;
+  color: var(--text-primary, #18263d);
+}
+
+.project-upload-heading {
+  margin-bottom: 26px;
+}
+
+.project-upload-eyebrow {
+  color: #6256dc;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+}
+
+.project-upload-heading h1 {
+  margin: 10px 0;
+  font-size: clamp(26px, 4vw, 34px);
+}
+
+.project-upload-heading p {
+  color: #77849b;
+  line-height: 1.7;
+}
+
+.project-upload-card,
+.project-upload-result {
+  padding: 25px;
+  background: var(--card-bg, #fff);
+  border: 1px solid var(--border-color, #e1e7f0);
+  border-radius: 16px;
+}
+
+.project-upload-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 27px;
+}
+
+.project-upload-section h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 7px;
+  font-size: 17px;
+}
+
+.project-upload-section label {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.project-upload-section input:not([type="file"]),
+.project-upload-section select {
+  width: 100%;
+  min-height: 45px;
+  padding: 10px 12px;
+  color: inherit;
+  background: var(--input-bg, #fff);
+  border: 1px solid var(--border-color, #d9e1ee);
+  border-radius: 9px;
+}
+
+.project-file-input {
+  width: 100%;
+  padding: 18px;
+  background: var(--surface-bg, #f8faff);
+  border: 1px dashed #aebbd0;
+  border-radius: 10px;
+}
+
+.project-file-hint {
+  color: #71819a;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.project-file-list {
+  margin: 0;
+  padding-left: 22px;
+  color: #66758c;
+  font-size: 12px;
+  line-height: 1.9;
+}
+
+.project-upload-submit {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 49px;
+  padding: 12px 18px;
+  color: white;
+  font-weight: 700;
+  background: #365fe9;
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.project-upload-submit:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.project-upload-error,
+.project-upload-success {
+  padding: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.project-upload-error {
+  color: #b42335;
+  background: #fff0f1;
+}
+
+.project-upload-success {
+  color: #12633a;
+  background: #e8f8ef;
+}
+
+.project-upload-result {
+  margin-top: 22px;
+  overflow-wrap: anywhere;
+}
+
+.project-upload-result h2 {
+  font-size: 20px;
+}
+
+.project-upload-result p {
+  color: #71819a;
+  font-size: 13px;
+}
+
+@media (max-width: 650px) {
+  .project-upload-page {
+    padding: 18px 12px;
+  }
+
+  .project-upload-card,
+  .project-upload-result {
+    padding: 17px;
+  }
+}
