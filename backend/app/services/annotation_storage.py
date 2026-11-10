@@ -1,7 +1,7 @@
-
 import io
 import logging
 from pathlib import PurePosixPath
+
 from googleapiclient.http import MediaIoBaseUpload
 from app.services.drive_storage import (
     find_or_create_folder,
@@ -23,32 +23,11 @@ IMAGE_MIME_TYPES = {
 }
 
 
-def get_project_annotation_folders(
-    project_folder_id: str,
-) -> dict[str, str]:
-    """
-    Ensure that a project has images and labels folders.
-
-    Returns:
-        {
-            "images_folder_id": "...",
-            "labels_folder_id": "..."
-        }
-    """
+def get_project_annotation_folders(project_folder_id: str) -> dict[str, str]:
+    """Ensure that a project has one images folder and one shared labels folder."""
     service = get_drive_service()
-
-    images_folder_id = find_or_create_folder(
-        service,
-        "images",
-        project_folder_id,
-    )
-
-    labels_folder_id = find_or_create_folder(
-        service,
-        "labels",
-        project_folder_id,
-    )
-
+    images_folder_id = find_or_create_folder(service, "images", project_folder_id)
+    labels_folder_id = find_or_create_folder(service, "labels", project_folder_id)
     return {
         "images_folder_id": images_folder_id,
         "labels_folder_id": labels_folder_id,
@@ -63,26 +42,18 @@ def list_project_images(images_folder_id: str) -> list[dict]:
 
     while True:
         result = service.files().list(
-            q=(
-                f"'{images_folder_id}' in parents "
-                "and trashed = false"
-            ),
+            q=f"'{images_folder_id}' in parents and trashed = false",
             spaces="drive",
             pageSize=1000,
             pageToken=page_token,
             orderBy="name",
-            fields=(
-                "nextPageToken,"
-                "files(id,name,mimeType,size,webViewLink)"
-            ),
+            fields="nextPageToken,files(id,name,mimeType,size,webViewLink)",
         ).execute()
 
         for item in result.get("files", []):
             mime_type = item.get("mimeType", "")
-
             if not mime_type.startswith("image/"):
                 continue
-
             images.append({
                 "drive_file_id": item["id"],
                 "filename": item["name"],
@@ -97,24 +68,14 @@ def list_project_images(images_folder_id: str) -> list[dict]:
     return images
 
 
-def get_project_image(
-    drive_file_id: str,
-) -> tuple[bytes, str]:
+def get_project_image(drive_file_id: str) -> tuple[bytes, str]:
     """Retrieve an image through the existing authenticated Drive service."""
     return get_drive_image_bytes(drive_file_id)
 
 
-def _find_file_in_folder(
-    service,
-    filename: str,
-    folder_id: str,
-) -> str | None:
+def _find_file_in_folder(service, filename: str, folder_id: str) -> str | None:
     """Find a non-trashed file by exact name in a Drive folder."""
-    escaped_name = (
-        filename.replace("\\", "\\\\")
-        .replace("'", "\\'")
-    )
-
+    escaped_name = filename.replace("\\\\", "\\\\\\\\").replace("'", "\\\\'")
     result = service.files().list(
         q=(
             f"name = '{escaped_name}' "
@@ -125,7 +86,6 @@ def _find_file_in_folder(
         pageSize=10,
         fields="files(id,name)",
     ).execute()
-
     matches = result.get("files", [])
     return matches[0]["id"] if matches else None
 
@@ -136,23 +96,13 @@ def save_yolo_label(
     label_content: str,
 ) -> dict:
     """
-    Create or replace the YOLO label file matching an image filename.
-
-    Example:
-        vehicle_001.jpg -> vehicle_001.txt
+    Create or replace the single shared YOLO file for an image.
+    The caller must provide the complete, combined annotation content.
     """
     service = get_drive_service()
-
-    label_filename = (
-        PurePosixPath(image_filename).stem + ".txt"
-    )
-
+    label_filename = PurePosixPath(image_filename).stem + ".txt"
     content = label_content.encode("utf-8")
-    existing_file_id = _find_file_in_folder(
-        service,
-        label_filename,
-        labels_folder_id,
-    )
+    existing_file_id = _find_file_in_folder(service, label_filename, labels_folder_id)
 
     media = MediaIoBaseUpload(
         io.BytesIO(content),
@@ -166,7 +116,6 @@ def save_yolo_label(
             media_body=media,
             fields="id,name,size",
         ).execute()
-
         action = "updated"
     else:
         result = service.files().create(
@@ -178,7 +127,6 @@ def save_yolo_label(
             media_body=media,
             fields="id,name,size",
         ).execute()
-
         action = "created"
 
     return {
@@ -202,7 +150,6 @@ def upload_project_image(
         or IMAGE_MIME_TYPES.get(extension)
         or "application/octet-stream"
     )
-
     return upload_bytes(
         get_drive_service(),
         filename,

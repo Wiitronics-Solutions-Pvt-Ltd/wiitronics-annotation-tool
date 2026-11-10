@@ -24,6 +24,10 @@ const API_BASE = 'http://localhost:8000'
 type WorkspacePageProps = {
   userEmail: string
   onLogout: () => void | Promise<void>
+  adminMode?: boolean
+  adminManagementMode?: boolean
+  selectedUserId?: number
+  onBack?: () => void
 }
 type ApiProject = {
   project_id: number
@@ -76,7 +80,6 @@ function AssetLibraryPage() {
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [projectFilter, setProjectFilter] = useState('all')
-  const [removingId, setRemovingId] = useState<string | null>(null)
   const loadImages = useCallback(async () => {
     setLoading(true)
     setError('')
@@ -124,41 +127,7 @@ function AssetLibraryPage() {
       String(image.project_id) === projectFilter
     return matchesSearch && matchesProject
   })
-  async function removeImage(image: LibraryImage) {
-    setRemovingId(image.drive_file_id)
-    setError('')
-    try {
-      const response = await fetch(
-        `${API_BASE}/projects/assets/${encodeURIComponent(
-          image.drive_file_id,
-        )}`,
-        {
-          method: 'DELETE',
-          credentials: 'include',
-        },
-      )
-      const result = await response.json().catch(() => ({}))
-      if (!response.ok) {
-        throw new Error(
-          result.detail || 'Could not remove this image.',
-        )
-      }
-      // Remove from this page's display only.
-      setImages((current) =>
-        current.filter(
-          (item) => item.drive_file_id !== image.drive_file_id,
-        ),
-      )
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not remove this image.',
-      )
-    } finally {
-      setRemovingId(null)
-    }
-  }
+  
   return (
     <section className="dashboard-page asset-library-page">
       <div className="page-heading">
@@ -166,9 +135,8 @@ function AssetLibraryPage() {
           <div className="eyebrow">DATA MANAGEMENT</div>
           <h1>Asset Library</h1>
           <p>
-            Browse uploaded images. Removing an image here
-            does not delete the original from Google Drive.
-          </p>
+  Browse images assigned to you by the administrator.
+</p>
         </div>
         <button
           type="button"
@@ -268,18 +236,7 @@ function AssetLibraryPage() {
                     : 'Image'}
                 </small>
               </div>
-              <button
-                type="button"
-                className="asset-remove-button"
-                onClick={() => void removeImage(image)}
-                disabled={removingId === image.drive_file_id}
-                title="Remove from Asset Library only"
-              >
-                <Trash2 size={16} />
-                {removingId === image.drive_file_id
-                  ? 'Removing...'
-                  : 'Remove'}
-              </button>
+              
             </article>
           ))}
         </div>
@@ -290,9 +247,13 @@ function AssetLibraryPage() {
 export default function WorkspacePage({
   userEmail,
   onLogout,
+  adminMode = false,
+  adminManagementMode = false,
+  selectedUserId,
+  onBack,
 }: WorkspacePageProps) {
-  const [activePage, setActivePage] =
-    useState<WorkspacePageName>('home')
+ const [activePage, setActivePage] =
+  useState<WorkspacePageName>((adminMode || adminManagementMode) ? 'projects' : 'home')
   const [theme, setTheme] =
     useState<'light' | 'dark'>(getInitialTheme)
   const [collapsed, setCollapsed] = useState(false)
@@ -321,9 +282,17 @@ const [datasetUploadMode, setDatasetUploadMode] =   useState<'replace' | 'add-on
   }, [theme])
   const loadProjects = useCallback(async () => {
     try {
-      const response = await fetch(`${API_BASE}/projects/`, {
-        credentials: 'include',
-      })
+      if (adminMode && selectedUserId == null) {
+        throw new Error('No user is selected for admin review.')
+      }
+      const endpoint = adminMode
+        ? `${API_BASE}/admin/users/${selectedUserId}/projects`
+        : adminManagementMode
+          ? `${API_BASE}/admin/projects/`
+          : `${API_BASE}/admin/assigned-projects`
+const response = await fetch(endpoint, {
+  credentials: 'include',
+})
       if (response.status === 401) {
         throw new Error(
           'Your session has expired. Please sign in again.',
@@ -348,7 +317,7 @@ const [datasetUploadMode, setDatasetUploadMode] =   useState<'replace' | 'add-on
     } finally {
       setLoadingProjects(false)
     }
-  }, [])
+ }, [adminMode, adminManagementMode, selectedUserId])
   useEffect(() => {
     void loadProjects()
   }, [loadProjects])
@@ -371,6 +340,7 @@ const [datasetUploadMode, setDatasetUploadMode] =   useState<'replace' | 'add-on
   const totalProjectTypes = new Set(
     projectsWithDatasets.map((project) => project.project_type),
   ).size
+  const visibleProjects = (adminMode || adminManagementMode) ? projects : projectsWithDatasets
   const firstName = userEmail.split('@')[0] || 'Annotator'
   const selectedProject = projects.find(
     (project) => project.project_id === selectedProjectId,
@@ -379,6 +349,7 @@ const [datasetUploadMode, setDatasetUploadMode] =   useState<'replace' | 'add-on
     setSelectedProjectId(projectId)
   }
   async function deleteProject(project: ApiProject) {
+    if (adminMode || adminManagementMode) return
     setActionProjectId(project.project_id)
     setProjectActionError('')
     try {
@@ -413,6 +384,7 @@ const [datasetUploadMode, setDatasetUploadMode] =   useState<'replace' | 'add-on
     uploadType: 'single_file' | 'multiple_files' | 'zip' | 'folder',
     mode: 'replace' | 'add-on',
   ) {
+    if (adminMode || adminManagementMode) return
     if (!selectedFiles || selectedFiles.length === 0) return
     const files = Array.from(selectedFiles)
     const allowedImage = /\.(jpg|jpeg|png|webp|bmp|tif|tiff)$/i
@@ -492,19 +464,21 @@ await loadProjects()
     void loadProjects()
   }
   function navigateToPage(page: WorkspacePageName) {
-    setSelectedProjectId(null)
-    setShowProjectCreator(false)
-    setActivePage(page)
-    if (page === 'projects' || page === 'home') {
-      void loadProjects()
-    }
+  if ((adminMode || adminManagementMode) && page !== 'projects') return
+  setSelectedProjectId(null)
+  setShowProjectCreator(false)
+  setActivePage(page)
+  if (page === 'projects' || page === 'home') {
+    void loadProjects()
   }
+}
   return (
     <div className={`workspace-shell ${theme}`}>
       <AppSidebar
         activePage={activePage}
         onNavigate={navigateToPage}
         theme={theme}
+        adminMode={adminMode || adminManagementMode}
         onToggleTheme={() =>
           setTheme((current) =>
             current === 'light' ? 'dark' : 'light',
@@ -537,6 +511,11 @@ await loadProjects()
             </strong>
           </div>
           <div className="topbar-right">
+            {(adminMode || adminManagementMode) && onBack && (
+              <button type="button" className="secondary-button" onClick={onBack}>
+                {adminMode ? '← Back to users' : '← Back to admin dashboard'}
+              </button>
+            )}
             <span className="topbar-status">
               <span className="status-dot" />
               Connected workspace
@@ -547,13 +526,20 @@ await loadProjects()
           </div>
         </header>
         {selectedProjectId !== null ? (
-          <AnnotationTool
+        <AnnotationTool
   projectId={selectedProjectId}
   projectName={selectedProject?.project_name}
   theme={theme}
   onBack={backToProjects}
+  readOnly={adminMode}
+  adminUserId={selectedUserId}
+  projectSource={
+    adminManagementMode || adminMode
+      ? 'personal'
+      : 'admin_assigned'
+  }
 />
-        ) : activePage === 'home' ? (
+        ) : activePage === 'home' && !adminMode ? (
           <div className="dashboard-page">
             <section className="welcome-banner">
               <div className="welcome-copy">
@@ -705,7 +691,7 @@ await loadProjects()
                 <div className="dashboard-empty">
                   Loading your projects...
                 </div>
-              ) : projectsWithDatasets.length === 0 ? (
+              ) : visibleProjects.length === 0 ? (
                 <div className="dashboard-empty">
                   <div className="empty-state-icon">
                     <FolderKanban size={25} />
@@ -798,8 +784,8 @@ await loadProjects()
               <span>Projects loaded from the server</span>
             </footer>
           </div>
-        ) : activePage === 'projects' ? (
-          showProjectCreator ? (
+        ) : (activePage === 'projects' || adminMode) ? (
+         showProjectCreator && adminManagementMode ? (
             <section className="dashboard-page">
               <div className="page-heading">
                 <div>
@@ -821,6 +807,8 @@ await loadProjects()
                 </button>
               </div>
               <ProjectsPage
+                apiEndpoint={adminManagementMode ? '/admin/projects/' : '/projects/'}
+                showOpenProjectButton={!adminManagementMode}
                 onOpenProject={(projectId) => {
                   setShowProjectCreator(false)
                   setSelectedProjectId(projectId)
@@ -832,20 +820,25 @@ await loadProjects()
             <section className="dashboard-page">
               <div className="page-heading">
                 <div>
-                  <div className="eyebrow">YOUR ANNOTATION WORKSPACE</div>
-                  <h1>All Projects</h1>
+                  <div className="eyebrow">{adminMode ? 'ADMIN REVIEW' : adminManagementMode ? 'ADMIN PROJECT MANAGEMENT' : 'YOUR ANNOTATION WORKSPACE'}</div>
+                  <h1>{adminMode ? 'User Projects' : adminManagementMode ? 'Admin Projects' : 'All Projects'}</h1>
                   <p>
-                    Browse your projects that have successfully uploaded
-                    datasets.
+                    {adminMode
+                      ? "Review this user's projects and saved annotations. This view is read-only."
+                      : adminManagementMode
+                        ? 'Projects created and owned by the administrator.'
+                        : 'Browse your projects that have successfully uploaded datasets.'}
                   </p>
                 </div>
-                <button
+                {adminManagementMode && (
+                  <button
                   className="primary-button"
                   type="button"
                   onClick={() => setShowProjectCreator(true)}
                 >
                   <Plus size={17} /> Create Project
                 </button>
+                )}
               </div>
               <input
                 ref={imageInputRef}
@@ -907,7 +900,7 @@ await loadProjects()
                 <div className="dashboard-empty">
                   Loading your projects...
                 </div>
-              ) : projectsWithDatasets.length === 0 ? (
+              ) : visibleProjects.length === 0 ? (
                 <div className="dashboard-empty">
                   <div className="empty-state-icon">
                     <FolderKanban size={25} />
@@ -917,17 +910,19 @@ await loadProjects()
                     Projects appear here after their dataset uploads
                     successfully.
                   </p>
-                  <button
+                  {adminManagementMode && (
+                    <button
                     className="primary-button"
                     type="button"
                     onClick={() => setShowProjectCreator(true)}
                   >
                     <Plus size={17} /> Create Project
                   </button>
+                  )}
                 </div>
               ) : (
                 <div className="recent-project-list">
-                  {projectsWithDatasets.map((project) => (
+                  {visibleProjects.map((project) => (
                     <div
                       className="recent-project-row project-management-row"
                       key={project.project_id}
@@ -955,66 +950,17 @@ await loadProjects()
                       </span>
                       <ArrowUpRight size={18} />
                       <div className="project-management-actions">
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          disabled={actionProjectId !== null}
-                          onClick={() => openProject(project.project_id)}
-                        >
-                          <ArrowUpRight size={15} /> Open
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          disabled={actionProjectId !== null}
-                          onClick={() => {
-                            setProjectActionError('')
-                            setReplaceTargetProjectId(project.project_id)
-                            setDatasetUploadMode('add-on')
-                            setReplaceModeProjectId((current) =>
-                              current === project.project_id ? null : project.project_id,
-                            )
-                          }}
-                        >
-                          <Plus size={15} /> Add On
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary-button"
-                          disabled={actionProjectId !== null}
-                          onClick={() => {
-                            setProjectActionError('')
-                            setReplaceTargetProjectId(project.project_id)
-                            setDatasetUploadMode('replace')
-                            setReplaceModeProjectId((current) =>
-                              current === project.project_id ? null : project.project_id,
-                            )
-                          }}
-                        >
-                          <RefreshCw size={15} /> Replace dataset
-                        </button>
-                        {replaceModeProjectId === project.project_id && (
-                          <div className="replace-dataset-options">
-                            <button type="button" className="secondary-button" onClick={() => imageInputRef.current?.click()}>
-                              Multiple images
-                            </button>
-                            <button type="button" className="secondary-button" onClick={() => zipInputRef.current?.click()}>
-                              ZIP archive
-                            </button>
-                            <button type="button" className="secondary-button" onClick={() => folderInputRef.current?.click()}>
-                              Folder
-                            </button>
-                          </div>
+                        {!adminManagementMode && (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={actionProjectId !== null}
+                            onClick={() => openProject(project.project_id)}
+                          >
+                            <ArrowUpRight size={15} /> Open
+                          </button>
                         )}
-                        <button
-                          type="button"
-                          className="secondary-button project-delete-button"
-                          disabled={actionProjectId !== null}
-                          onClick={() => void deleteProject(project)}
-                        >
-                          <Trash2 size={15} />
-                          {actionProjectId === project.project_id ? 'Working...' : 'Delete'}
-                        </button>
+
                       </div>
                     </div>
                   ))}
@@ -1022,9 +968,9 @@ await loadProjects()
               )}
             </section>
           )
-        ) : activePage === 'assets' ? (
+        ) : activePage === 'assets' && !adminMode ? (
           <AssetLibraryPage />
-        ) : (
+        ) : !adminMode ? (
           <section className="settings-page">
             <div className="page-heading">
               <div>
@@ -1085,6 +1031,11 @@ await loadProjects()
                 Log out
               </button>
             </section>
+          </section>
+        ) : (
+          <section className="dashboard-page">
+            <h1>Projects</h1>
+            <p>Select a project to view its images.</p>
           </section>
         )}
       </main>

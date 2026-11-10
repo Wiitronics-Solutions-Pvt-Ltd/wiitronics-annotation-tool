@@ -10,6 +10,7 @@ import {
   Check,
 } from 'lucide-react'
 import './Admin.css'
+import AdminProjectPage from './AdminProjectPage'
 
 const API_BASE = 'http://localhost:8000'
 
@@ -31,7 +32,9 @@ interface AdminStats {
 
 interface AdminWorkspaceProps {
   adminUsername: string
+  adminEmail: string
   onLogout: () => Promise<void>
+  onOpenWorkspace: (user: AdminUser) => void
 }
 
 function formatDate(value: string | null) {
@@ -46,7 +49,9 @@ function formatDate(value: string | null) {
 
 export default function AdminWorkspace({
   adminUsername,
+  adminEmail,
   onLogout,
+  onOpenWorkspace,
 }: AdminWorkspaceProps) {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [stats, setStats] = useState<AdminStats>({
@@ -61,6 +66,7 @@ export default function AdminWorkspace({
   const [deleteError, setDeleteError] = useState('')
   const [deletingUserId, setDeletingUserId] = useState<number | null>(null)
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<AdminUser | null>(null)
+  const [showAdminProjects, setShowAdminProjects] = useState(false)
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -163,6 +169,12 @@ export default function AdminWorkspace({
     }
   }
 
+  if (showAdminProjects) {
+    return (
+      <AdminProjectPage onBack={() => setShowAdminProjects(false)} />
+    )
+  }
+
   return (
     <main className="admin-workspace-page">
       <header className="admin-topbar">
@@ -195,10 +207,20 @@ export default function AdminWorkspace({
             <h1>Admin dashboard</h1>
             <p>Monitor registered users and current session activity.</p>
           </div>
-          <span className="admin-status active">
-            <span className="admin-status-dot" />
-            Auto-refresh every 10 seconds
-          </span>
+          <div className="admin-page-heading-actions">
+            <button
+              type="button"
+              className="primary-button"
+              style={{ backgroundColor: "#17365d", color: "#ffffff", border: "1px solid #17365d" }}
+              onClick={() => setShowAdminProjects(true)}
+            >
+              Manage Admin Projects
+            </button>
+            <span className="admin-status active">
+              <span className="admin-status-dot" />
+              Auto-refresh every 10 seconds
+            </span>
+          </div>
         </div>
 
         <div className="admin-stats-grid">
@@ -327,7 +349,15 @@ export default function AdminWorkspace({
                           {user.active ? 'Active' : 'Inactive'}
                         </span>
                       </td>
-                      <td>
+                      <td className="admin-user-actions">
+                        <button
+                          type="button"
+                          className="admin-open-workspace-button"
+                          onClick={() => onOpenWorkspace(user)}
+                        >
+                          Open Workspace
+                        </button>
+
                         <button
                           type="button"
                           className="admin-delete-user-button"

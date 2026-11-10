@@ -6,12 +6,15 @@ import zipfile
 import random
 from pathlib import Path
 from typing import Literal
-from googleapiclient.http import MediaIoBaseUpload
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import text
+
 from app.api.routes.auth import get_authenticated_user
+from app.api.routes.admin_auth import require_admin
+from fastapi import Request
 from app.db.session import engine
 from app.services.drive_storage import (
     get_dataset_project_root,
@@ -300,6 +303,446 @@ def build_yolo_label(
     return "\n".join(lines)
 
 
+
+@router.get("/assigned/{project_id}/workspace")
+def get_assigned_annotation_workspace(
+    project_id: int,
+    current_user: dict = Depends(get_authenticated_user),
+):
+    user_id = int(current_user["user_id"])
+
+    with engine.connect() as connection:
+        project = connection.execute(
+            text("""
+                SELECT ap.admin_project_id, ap.project_name,
+                       ap.project_type, ap.class_type
+                FROM ADMIN_PROJECT_TABLE ap
+                WHERE ap.admin_project_id = :project_id
+                  AND EXISTS (
+                      SELECT 1
+                      FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                      WHERE aa.admin_project_id = ap.admin_project_id
+                        AND aa.user_id = :user_id
+                  )
+            """),
+            {"project_id": project_id, "user_id": user_id},
+        ).mappings().first()
+
+        if not project:
+            raise HTTPException(status_code=404, detail="Assigned project not found.")
+
+        image_rows = connection.execute(
+    text("""
+        SELECT
+            aa.admin_annotation_image_id AS annotation_image_id,
+            aa.image_id,
+            aa.user_id,
+            aa.assignment_id,
+            aa.status,
+            aa.annotation_count,
+            pi.drive_file_id,
+            pi.filename,
+            pi.sequence_no
+        FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+        INNER JOIN ADMIN_PROJECT_IMAGE_TABLE pi
+            ON pi.image_id = aa.image_id
+           AND pi.admin_project_id = aa.admin_project_id
+        WHERE aa.admin_project_id = :project_id
+          AND aa.user_id = :user_id
+        ORDER BY pi.sequence_no
+    """),
+    {
+        "project_id": project_id,
+        "user_id": user_id,
+    },
+).mappings().all()
+
+        annotation_count = connection.execute(
+            text("""
+                SELECT COUNT(*)
+                FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                WHERE admin_project_id = :project_id
+                  AND user_id = :user_id
+            """),
+            {"project_id": project_id, "user_id": user_id},
+        ).scalar_one()
+
+    class_name = (project["class_type"] or "").strip() or "Object"
+    classes = [{"class_id": 0, "class_name": class_name, "class_index": 0}]
+
+    images = [dict(row) for row in image_rows]
+    return {
+        "project_id": int(project["admin_project_id"]),
+        "project_name": project["project_name"],
+        "project_type": project["project_type"],
+        "images": images,
+        "classes": classes,
+        "started_at": None,
+        "completed_at": None,
+        "total_images": len(images),
+        "counts": {
+            "annotated": sum(row["status"] == "annotated" for row in images),
+            "unannotated": sum(row["status"] == "unannotated" for row in images),
+            "review": 0,
+        },
+        "annotation_count": int(annotation_count or 0),
+    }
+
+
+@router.get("/assigned/{project_id}/images/{drive_file_id}")
+def get_assigned_annotation_image(
+    project_id: int,
+    drive_file_id: str,
+    current_user: dict = Depends(get_authenticated_user),
+):
+    user_id = int(current_user["user_id"])
+
+    with engine.connect() as connection:
+        assigned = connection.execute(
+            text("""
+                SELECT aa.admin_annotation_image_id
+                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                JOIN ADMIN_PROJECT_IMAGE_TABLE api
+                  ON api.image_id = aa.image_id
+                 AND api.admin_project_id = aa.admin_project_id
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+                  AND api.drive_file_id = :drive_file_id
+                LIMIT 1
+            """),
+            {
+                "project_id": project_id,
+                "user_id": user_id,
+                "drive_file_id": drive_file_id,
+            },
+        ).first()
+
+    if not assigned:
+        raise HTTPException(status_code=404, detail="Assigned image not found.")
+
+    try:
+        content, mime_type = get_project_image(drive_file_id)
+        return Response(
+            content=content,
+            media_type=mime_type,
+            headers={"Cache-Control": "private, no-store"},
+        )
+    except Exception as exc:
+        logger.exception("Could not retrieve assigned admin image.")
+        raise HTTPException(
+            status_code=502,
+            detail="Could not retrieve this assigned image from Google Drive.",
+        ) from exc
+
+
+@router.get("/assigned/{project_id}/images/{drive_file_id}/annotations")
+def get_assigned_image_annotations(
+    project_id: int,
+    drive_file_id: str,
+    current_user: dict = Depends(get_authenticated_user),
+):
+    user_id = int(current_user["user_id"])
+
+    with engine.connect() as connection:
+        assigned = connection.execute(
+            text("""
+                SELECT aa.admin_annotation_image_id, aa.image_id
+                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                JOIN ADMIN_PROJECT_IMAGE_TABLE api
+                  ON api.image_id = aa.image_id
+                 AND api.admin_project_id = aa.admin_project_id
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+                  AND api.drive_file_id = :drive_file_id
+                LIMIT 1
+            """),
+            {
+                "project_id": project_id,
+                "user_id": user_id,
+                "drive_file_id": drive_file_id,
+            },
+        ).mappings().first()
+
+        if not assigned:
+            raise HTTPException(status_code=404, detail="Assigned image not found.")
+
+        rows = connection.execute(
+            text("""
+                SELECT
+                    admin_annotation_id AS annotation_id,
+                    class_id,
+                    shape_type,
+                    coordinates
+                FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                WHERE admin_annotation_image_id = :assignment_id
+                  AND admin_project_id = :project_id
+                  AND image_id = :image_id
+                  AND user_id = :user_id
+                ORDER BY admin_annotation_id
+            """),
+            {
+                "assignment_id": assigned["admin_annotation_image_id"],
+                "project_id": project_id,
+                "image_id": assigned["image_id"],
+                "user_id": user_id,
+            },
+        ).mappings().all()
+
+    return {
+        "annotations": [
+            {
+                **dict(row),
+                "class_id": 0,
+                "coordinates": (
+                    json.loads(row["coordinates"])
+                    if isinstance(row["coordinates"], str)
+                    else row["coordinates"]
+                ),
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.put("/assigned/{project_id}/images/{drive_file_id}/annotations")
+def save_assigned_image_annotations(
+    project_id: int,
+    drive_file_id: str,
+    payload: SaveAnnotationsRequest,
+    current_user: dict = Depends(get_authenticated_user),
+):
+    """
+    Replace this annotator's annotations, then rebuild one shared YOLO label
+    file from every annotator's saved annotations for this project image.
+    """
+    user_id = int(current_user["user_id"])
+
+    with engine.begin() as connection:
+        assigned = connection.execute(
+            text("""
+                SELECT
+                    aa.admin_annotation_image_id,
+                    aa.image_id,
+                    api.filename,
+                    ap.storage_path
+                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                JOIN ADMIN_PROJECT_IMAGE_TABLE api
+                  ON api.image_id = aa.image_id
+                 AND api.admin_project_id = aa.admin_project_id
+                JOIN ADMIN_PROJECT_TABLE ap
+                  ON ap.admin_project_id = aa.admin_project_id
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+                  AND api.drive_file_id = :drive_file_id
+                LIMIT 1
+                FOR UPDATE
+            """),
+            {
+                "project_id": project_id,
+                "user_id": user_id,
+                "drive_file_id": drive_file_id,
+            },
+        ).mappings().first()
+
+        if not assigned:
+            raise HTTPException(status_code=404, detail="Assigned image not found.")
+
+        for annotation in payload.annotations:
+            if annotation.class_id != 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="This admin project currently supports its configured project class only.",
+                )
+            if annotation.shape_type not in VALID_SHAPES:
+                raise HTTPException(status_code=400, detail="Invalid annotation shape.")
+
+        connection.execute(
+            text("""
+                DELETE FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                WHERE admin_annotation_image_id = :assignment_id
+                  AND admin_project_id = :project_id
+                  AND image_id = :image_id
+                  AND user_id = :user_id
+            """),
+            {
+                "assignment_id": assigned["admin_annotation_image_id"],
+                "project_id": project_id,
+                "image_id": assigned["image_id"],
+                "user_id": user_id,
+            },
+        )
+
+        for annotation in payload.annotations:
+            coordinates = [point.model_dump() for point in annotation.coordinates]
+            connection.execute(
+                text("""
+                    INSERT INTO ADMIN_IMAGE_ANNOTATION_TABLE (
+                        admin_annotation_image_id,
+                        admin_project_id,
+                        image_id,
+                        user_id,
+                        class_id,
+                        shape_type,
+                        coordinates
+                    )
+                    VALUES (
+                        :assignment_id,
+                        :project_id,
+                        :image_id,
+                        :user_id,
+                        NULL,
+                        :shape_type,
+                        :coordinates
+                    )
+                """),
+                {
+                    "assignment_id": assigned["admin_annotation_image_id"],
+                    "project_id": project_id,
+                    "image_id": assigned["image_id"],
+                    "user_id": user_id,
+                    "shape_type": annotation.shape_type,
+                    "coordinates": json.dumps(coordinates),
+                },
+            )
+
+        count = len(payload.annotations)
+        next_status = "in_progress" if count else "pending"
+        connection.execute(
+    text("""
+        UPDATE ADMIN_ANNOTATION_IMAGE_TABLE
+        SET annotation_count = :annotation_count,
+            status = CASE
+                WHEN :annotation_count > 0 THEN 'completed'
+                ELSE 'pending'
+            END,
+            started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+            completed_at = CASE
+                WHEN :annotation_count > 0 THEN CURRENT_TIMESTAMP
+                ELSE NULL
+            END,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE admin_annotation_image_id = :assignment_id
+          AND admin_project_id = :project_id
+          AND image_id = :image_id
+          AND user_id = :user_id
+    """),
+    {
+        "annotation_count": count,
+        "assignment_id": assigned["admin_annotation_image_id"],
+        "project_id": project_id,
+        "image_id": assigned["image_id"],
+        "user_id": user_id,
+    },
+)
+    with engine.connect() as connection:
+        all_rows = connection.execute(
+            text("""
+                SELECT shape_type, coordinates
+                FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                WHERE admin_project_id = :project_id
+                  AND image_id = :image_id
+                ORDER BY admin_annotation_id
+            """),
+            {
+                "project_id": project_id,
+                "image_id": assigned["image_id"],
+            },
+        ).mappings().all()
+
+    storage_path = (assigned["storage_path"] or "").strip()
+    prefix = "Google Drive folder ID: "
+    if not storage_path.startswith(prefix):
+        raise HTTPException(
+            status_code=409,
+            detail="Admin project's Google Drive folder ID is missing or invalid.",
+        )
+    project_folder_id = storage_path[len(prefix):].strip()
+    if not project_folder_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Admin project's Google Drive folder ID is missing.",
+        )
+
+    try:
+        image_bytes, _mime_type = get_project_image(drive_file_id)
+        from PIL import Image
+        from io import BytesIO
+
+        with Image.open(BytesIO(image_bytes)) as source_image:
+            image_width, image_height = source_image.size
+
+        combined_annotations = []
+        for row in all_rows:
+            coords = row["coordinates"]
+            if isinstance(coords, str):
+                coords = json.loads(coords)
+            combined_annotations.append({
+                "class_id": 0,
+                "shape_type": row["shape_type"],
+                "coordinates": coords,
+            })
+
+        label_text = build_yolo_label(
+            combined_annotations,
+            image_width,
+            image_height,
+            {0: 0},
+        )
+
+        folders = get_project_annotation_folders(project_folder_id)
+        label_filename = f"{Path(assigned['filename']).stem}.txt"
+
+        if label_text.strip():
+            label_result = save_yolo_label(
+                folders["labels_folder_id"],
+                assigned["filename"],
+                label_text,
+            )
+        else:
+          
+            service = get_drive_service()
+            escaped_name = label_filename.replace("\\\\", "\\\\\\\\").replace("'", "\\\\'")
+            existing = service.files().list(
+                q=(
+                    f"name = '{escaped_name}' "
+                    f"and '{folders['labels_folder_id']}' in parents "
+                    "and trashed = false"
+                ),
+                spaces="drive",
+                pageSize=100,
+                fields="files(id,name)",
+            ).execute().get("files", [])
+            for label_file in existing:
+                service.files().delete(fileId=label_file["id"]).execute()
+            label_result = {
+                "filename": label_filename,
+                "deleted": len(existing),
+                "saved": False,
+            }
+
+        return {
+            "message": "Annotations saved to the shared project label file.",
+            "filename": assigned["filename"],
+            "annotation_count": count,
+            "combined_annotation_count": len(combined_annotations),
+            "status": "annotated" if count else "unannotated",
+            "label": label_result,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Could not rebuild shared YOLO label for admin project %s image %s",
+            project_id,
+            assigned["image_id"],
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Annotations were saved in MySQL, but the shared Google Drive label file could not be updated.",
+        ) from exc
+
+
+
 @router.get("/{project_id}/workspace")
 def get_annotation_workspace(
     project_id: int,
@@ -522,62 +965,6 @@ def get_image_annotations(
     }
 
 
-@router.post("/{project_id}/classes")
-def create_annotation_class(
-    project_id: int,
-    payload: ClassCreate,
-    current_user: dict = Depends(get_authenticated_user),
-):
-    user_id = int(current_user["user_id"])
-    get_owned_project(project_id, user_id)
-
-    class_name = payload.class_name.strip()
-    if not class_name:
-        raise HTTPException(status_code=400, detail="Class name cannot be blank.")
-
-    try:
-        with engine.begin() as connection:
-            next_index = connection.execute(
-                text("""
-                    SELECT COALESCE(MAX(class_index), -1) + 1
-                    FROM PROJECT_ANNOTATION_CLASSES
-                    WHERE project_id = :project_id
-                      AND user_id = :user_id
-                """),
-                {"project_id": project_id, "user_id": user_id},
-            ).scalar_one()
-
-            result = connection.execute(
-                text("""
-                    INSERT INTO PROJECT_ANNOTATION_CLASSES
-                        (project_id, user_id, class_name, class_index)
-                    VALUES
-                        (:project_id, :user_id, :class_name, :class_index)
-                """),
-                {
-                    "project_id": project_id,
-                    "user_id": user_id,
-                    "class_name": class_name,
-                    "class_index": next_index,
-                },
-            )
-
-            class_id = int(result.lastrowid)
-
-        return {
-            "class_id": class_id,
-            "class_name": class_name,
-            "class_index": next_index,
-        }
-
-    except Exception as exc:
-        logger.exception("Could not create annotation class.")
-        raise HTTPException(
-            status_code=409,
-            detail="Could not create this class. It may already exist.",
-        ) from exc
-
-
 @router.put("/{project_id}/images/{drive_file_id}/annotations")
 def save_image_annotations(
     project_id: int,
@@ -668,8 +1055,6 @@ def save_image_annotations(
             classes_by_id,
         )
 
-        # Review is an explicit human decision. All other statuses are derived
-        # from whether this image currently contains at least one annotation.
         status = "review" if payload.status == "review" and normalized_annotations else (
             "annotated" if normalized_annotations else "unannotated"
         )
@@ -744,8 +1129,6 @@ def save_image_annotations(
                 label_text,
             )
         else:
-            # Do not create an empty label. Remove a previously saved label if
-            # the user deleted the final annotation from this image.
             service = get_drive_service()
             label_filename = f"{Path(image['filename']).stem}.txt"
             existing = service.files().list(
@@ -789,7 +1172,7 @@ def export_annotation_dataset(
     user_id = int(current_user["user_id"])
     project = get_owned_project(project_id, user_id)
 
-    # Resolve reviewed images according to the user's explicit export choice.
+   
     if payload.review_decision == "mark_unannotated":
         with engine.begin() as connection:
             connection.execute(
@@ -876,7 +1259,7 @@ def export_annotation_dataset(
     total = len(items)
     train_end = round(total * payload.train_percent / 100)
     val_end = train_end + round(total * payload.val_percent / 100)
-    # Keep the final boundary exact despite rounding with small datasets.
+   
     if payload.test_percent == 0:
         val_end = total
     splits = (
@@ -937,34 +1320,558 @@ def export_annotation_dataset(
         ) from exc
 
 
-@router.patch("/{project_id}/images/{drive_file_id}/status")
-def update_image_status(
-    project_id: int,
-    drive_file_id: str,
-    status: Literal["review"],
-    current_user: dict = Depends(get_authenticated_user),
-):
-    user_id = int(current_user["user_id"])
-    get_owned_project(project_id, user_id)
-
-    with engine.begin() as connection:
-        result = connection.execute(
+def _admin_owned_project(project_id: int, user_id: int) -> dict:
+    with engine.connect() as connection:
+        row = connection.execute(
             text("""
-                UPDATE ANNOTATION_IMAGE_TABLE
-                SET status = :status
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-                  AND drive_file_id = :drive_file_id
+                SELECT project_id, user_id, username, project_name, project_type,
+                       class_type, dataset_storage_path, dataset_status
+                FROM PROJECT_TABLE
+                WHERE project_id = :project_id AND user_id = :user_id
+            """),
+            {"project_id": project_id, "user_id": user_id},
+        ).mappings().first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Project not found for this user.")
+    project = dict(row)
+    storage_path = project.get("dataset_storage_path") or ""
+    if not storage_path.startswith(STORAGE_PREFIX) or not storage_path[len(STORAGE_PREFIX):].strip():
+        raise HTTPException(status_code=409, detail="Project does not have a valid Google Drive folder.")
+    project["dataset_folder_id"] = storage_path[len(STORAGE_PREFIX):].strip()
+    return project
+
+
+
+
+@router.get(
+    "/admin/users/{user_id}/projects/{project_id}/annotation-workspace"
+)
+def admin_get_annotation_workspace(
+    user_id: int,
+    project_id: int,
+    request: Request,
+):
+    require_admin(request)
+
+    with engine.connect() as connection:
+
+        project = connection.execute(
+            text("""
+                SELECT
+                    p.admin_project_id,
+                    p.project_name,
+                    p.project_type,
+                    p.class_type
+                FROM ADMIN_PROJECT_TABLE p
+                WHERE p.admin_project_id = :project_id
+                  AND EXISTS (
+                      SELECT 1
+                      FROM ADMIN_PROJECT_ASSIGNMENT_TABLE a
+                      WHERE a.admin_project_id = p.admin_project_id
+                        AND a.user_id = :user_id
+                  )
             """),
             {
-                "status": status,
+                "project_id": project_id,
+                "user_id": user_id,
+            },
+        ).mappings().first()
+
+        if not project:
+            raise HTTPException(
+                status_code=404,
+                detail="Admin project was not assigned to this user.",
+            )
+
+        image_rows = connection.execute(
+            text("""
+                SELECT
+                    aa.admin_annotation_image_id
+                        AS annotation_image_id,
+                    aa.admin_annotation_image_id,
+                    aa.admin_project_id,
+                    aa.image_id,
+                    aa.user_id,
+                    aa.assignment_id,
+                    aa.status AS assignment_status,
+                    aa.annotation_count,
+                    pi.drive_file_id,
+                    pi.filename,
+                    pi.sequence_no,
+
+                    (
+                        SELECT COUNT(*)
+                        FROM ADMIN_IMAGE_ANNOTATION_TABLE ia
+                        WHERE ia.admin_annotation_image_id =
+                              aa.admin_annotation_image_id
+                    ) AS saved_annotations
+
+                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+
+                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE pi
+                    ON pi.image_id = aa.image_id
+                   AND pi.admin_project_id = aa.admin_project_id
+
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+
+                ORDER BY pi.sequence_no
+            """),
+            {
+                "project_id": project_id,
+                "user_id": user_id,
+            },
+        ).mappings().all()
+
+        annotation_count = connection.execute(
+            text("""
+                SELECT COUNT(*)
+                FROM ADMIN_IMAGE_ANNOTATION_TABLE ia
+
+                INNER JOIN ADMIN_ANNOTATION_IMAGE_TABLE aa
+                    ON aa.admin_annotation_image_id =
+                       ia.admin_annotation_image_id
+
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+            """),
+            {
+                "project_id": project_id,
+                "user_id": user_id,
+            },
+        ).scalar_one()
+
+    images = []
+
+    for row in image_rows:
+        item = dict(row)
+
+        saved_count = int(item.get("saved_annotations") or 0)
+        item["annotation_count"] = saved_count
+        item["status"] = "annotated" if saved_count > 0 else "unannotated"
+        item["is_annotated"] = saved_count > 0
+
+        images.append(item)
+
+    class_name = (
+        (project["class_type"] or "").strip()
+        or "Object"
+    )
+
+    classes = [{
+        "class_id": 0,
+        "class_name": class_name,
+        "class_index": 0,
+    }]
+
+    return {
+        "project_id": project_id,
+        "project_name": project["project_name"],
+        "project_type": project["project_type"],
+
+        "images": images,
+        "classes": classes,
+
+        "started_at": None,
+        "completed_at": None,
+
+        "total_images": len(images),
+
+        "counts": {
+            "annotated": sum(
+                1 for image in images
+                if image["is_annotated"]
+            ),
+            "unannotated": sum(
+                1 for image in images
+                if not image["is_annotated"]
+            ),
+            "review": 0,
+        },
+
+        "annotation_count": int(annotation_count or 0),
+    }
+
+
+
+@router.get(
+    "/admin/users/{user_id}/projects/{project_id}/images/{drive_file_id}"
+)
+def admin_get_annotation_image(
+    user_id: int,
+    project_id: int,
+    drive_file_id: str,
+    request: Request,
+):
+    require_admin(request)
+
+    with engine.connect() as connection:
+
+        image = connection.execute(
+            text("""
+                SELECT
+                    pi.image_id,
+                    pi.drive_file_id,
+                    pi.filename
+
+                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+
+                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE pi
+                    ON pi.image_id = aa.image_id
+                   AND pi.admin_project_id = aa.admin_project_id
+
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+                  AND pi.drive_file_id = :drive_file_id
+
+                LIMIT 1
+            """),
+            {
                 "project_id": project_id,
                 "user_id": user_id,
                 "drive_file_id": drive_file_id,
             },
+        ).mappings().first()
+
+    if not image:
+        raise HTTPException(
+            status_code=404,
+            detail="Image is not assigned to this user.",
         )
 
-    if result.rowcount == 0:
-        raise HTTPException(status_code=404, detail="Image not found.")
+    try:
+        content, mime_type = get_project_image(drive_file_id)
 
-    return {"status": status}
+        return Response(
+            content=content,
+            media_type=mime_type,
+            headers={
+                "Cache-Control": "private, no-store"
+            },
+        )
+
+    except Exception as exc:
+        logger.exception(
+            "Admin review image preview failed"
+        )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not retrieve image from Google Drive.",
+        ) from exc
+
+
+@router.put(
+    "/admin/users/{user_id}/projects/{project_id}/images/{drive_file_id}/annotations"
+)
+def admin_save_image_annotations(
+    user_id: int,
+    project_id: int,
+    drive_file_id: str,
+    payload: SaveAnnotationsRequest,
+    request: Request,
+    annotation_image_id: int | None = None,
+):
+    """Allow an administrator to edit the selected user's assigned-image annotations."""
+    require_admin(request)
+
+    with engine.begin() as connection:
+        assigned = connection.execute(
+            text("""
+                SELECT
+                    aa.admin_annotation_image_id,
+                    aa.image_id,
+                    api.filename,
+                    ap.storage_path
+                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE api
+                    ON api.image_id = aa.image_id
+                   AND api.admin_project_id = aa.admin_project_id
+                INNER JOIN ADMIN_PROJECT_TABLE ap
+                    ON ap.admin_project_id = aa.admin_project_id
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+                  AND api.drive_file_id = :drive_file_id
+                  AND (
+                      :annotation_image_id IS NULL
+                      OR aa.admin_annotation_image_id = :annotation_image_id
+                  )
+                ORDER BY aa.admin_annotation_image_id DESC
+                LIMIT 1
+                FOR UPDATE
+            """),
+            {
+                "project_id": project_id,
+                "user_id": user_id,
+                "drive_file_id": drive_file_id,
+                "annotation_image_id": annotation_image_id,
+            },
+        ).mappings().first()
+
+        if not assigned:
+            raise HTTPException(
+                status_code=404,
+                detail="This image assignment was not found for the selected user.",
+            )
+
+        for annotation in payload.annotations:
+            if annotation.class_id != 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="This admin project supports its configured project class only.",
+                )
+            if annotation.shape_type not in VALID_SHAPES:
+                raise HTTPException(status_code=400, detail="Invalid annotation shape.")
+
+        connection.execute(
+            text("""
+                DELETE FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                WHERE admin_annotation_image_id = :assignment_id
+                  AND admin_project_id = :project_id
+                  AND image_id = :image_id
+                  AND user_id = :user_id
+            """),
+            {
+                "assignment_id": assigned["admin_annotation_image_id"],
+                "project_id": project_id,
+                "image_id": assigned["image_id"],
+                "user_id": user_id,
+            },
+        )
+
+        for annotation in payload.annotations:
+            coordinates = [point.model_dump() for point in annotation.coordinates]
+            connection.execute(
+                text("""
+                    INSERT INTO ADMIN_IMAGE_ANNOTATION_TABLE (
+                        admin_annotation_image_id,
+                        admin_project_id,
+                        image_id,
+                        user_id,
+                        class_id,
+                        shape_type,
+                        coordinates
+                    )
+                    VALUES (
+                        :assignment_id,
+                        :project_id,
+                        :image_id,
+                        :user_id,
+                        NULL,
+                        :shape_type,
+                        :coordinates
+                    )
+                """),
+                {
+                    "assignment_id": assigned["admin_annotation_image_id"],
+                    "project_id": project_id,
+                    "image_id": assigned["image_id"],
+                    "user_id": user_id,
+                    "shape_type": annotation.shape_type,
+                    "coordinates": json.dumps(coordinates),
+                },
+            )
+
+        count = len(payload.annotations)
+        connection.execute(
+            text("""
+                UPDATE ADMIN_ANNOTATION_IMAGE_TABLE
+                SET annotation_count = :annotation_count,
+                    status = CASE
+                        WHEN :annotation_count > 0 THEN 'completed'
+                        ELSE 'pending'
+                    END,
+                    started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+                    completed_at = CASE
+                        WHEN :annotation_count > 0 THEN CURRENT_TIMESTAMP
+                        ELSE NULL
+                    END,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE admin_annotation_image_id = :assignment_id
+                  AND admin_project_id = :project_id
+                  AND image_id = :image_id
+                  AND user_id = :user_id
+            """),
+            {
+                "annotation_count": count,
+                "assignment_id": assigned["admin_annotation_image_id"],
+                "project_id": project_id,
+                "image_id": assigned["image_id"],
+                "user_id": user_id,
+            },
+        )
+
+    try:
+        with engine.connect() as connection:
+            all_rows = connection.execute(
+                text("""
+                    SELECT shape_type, coordinates
+                    FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                    WHERE admin_project_id = :project_id
+                      AND image_id = :image_id
+                    ORDER BY admin_annotation_id
+                """),
+                {"project_id": project_id, "image_id": assigned["image_id"]},
+            ).mappings().all()
+
+        storage_path = (assigned["storage_path"] or "").strip()
+        if not storage_path.startswith(STORAGE_PREFIX):
+            raise HTTPException(
+                status_code=409,
+                detail="Admin project's Google Drive folder ID is missing or invalid.",
+            )
+        project_folder_id = storage_path[len(STORAGE_PREFIX):].strip()
+        if not project_folder_id:
+            raise HTTPException(status_code=409, detail="Admin project's Google Drive folder ID is missing.")
+
+        image_bytes, _mime_type = get_project_image(drive_file_id)
+        from PIL import Image
+        from io import BytesIO
+        with Image.open(BytesIO(image_bytes)) as source_image:
+            image_width, image_height = source_image.size
+
+        combined = []
+        for row in all_rows:
+            coords = row["coordinates"]
+            if isinstance(coords, str):
+                coords = json.loads(coords)
+            combined.append({
+                "class_id": 0,
+                "shape_type": row["shape_type"],
+                "coordinates": coords,
+            })
+
+        label_text = build_yolo_label(combined, image_width, image_height, {0: 0})
+        folders = get_project_annotation_folders(project_folder_id)
+        label_filename = f"{Path(assigned['filename']).stem}.txt"
+
+        if label_text.strip():
+            label_result = save_yolo_label(
+                folders["labels_folder_id"], assigned["filename"], label_text
+            )
+        else:
+            service = get_drive_service()
+            escaped_name = label_filename.replace("\\", "\\\\").replace("'", "\\'")
+            existing = service.files().list(
+                q=(
+                    f"name = '{escaped_name}' "
+                    f"and '{folders['labels_folder_id']}' in parents "
+                    "and trashed = false"
+                ),
+                spaces="drive",
+                pageSize=100,
+                fields="files(id,name)",
+            ).execute().get("files", [])
+            deleted_count = 0
+            for label_file in existing:
+                try:
+                   
+                    service.files().update(fileId=label_file["id"], body={"trashed": True}).execute()
+                    deleted_count += 1
+                except Exception as drive_err:
+                    logger.warning("Could not trash label file %s: %s", label_file["id"], drive_err)
+                   
+                    try:
+                        save_yolo_label(folders["labels_folder_id"], assigned["filename"], "")
+                    except Exception:
+                        pass
+
+            label_result = {"filename": label_filename, "deleted": deleted_count, "saved": False}
+        return {
+            "message": "Admin edits saved to the selected user's assigned annotation records.",
+            "filename": assigned["filename"],
+            "annotation_count": count,
+            "combined_annotation_count": len(combined),
+            "status": "annotated" if count else "unannotated",
+            "label": label_result,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Admin annotation save failed for project %s image %s user %s",
+            project_id, assigned["image_id"], user_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Annotations were saved in MySQL, but the shared YOLO label file could not be updated.",
+        ) from exc
+
+
+
+@router.get(
+    "/admin/users/{user_id}/projects/{project_id}/images/{drive_file_id}/annotations"
+)
+def admin_get_image_annotations(
+    user_id: int,
+    project_id: int,
+    drive_file_id: str,
+    request: Request,
+    annotation_image_id: int | None = None,
+):
+    """Return saved annotations for the exact image-assignment row in review."""
+    require_admin(request)
+
+    with engine.connect() as connection:
+        image = connection.execute(
+            text("""
+                SELECT aa.admin_annotation_image_id, aa.image_id
+                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE pi
+                    ON pi.image_id = aa.image_id
+                   AND pi.admin_project_id = aa.admin_project_id
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+                  AND pi.drive_file_id = :drive_file_id
+                  AND (
+                      :annotation_image_id IS NULL
+                      OR aa.admin_annotation_image_id = :annotation_image_id
+                  )
+                ORDER BY aa.admin_annotation_image_id DESC
+                LIMIT 1
+            """),
+            {
+                "project_id": project_id,
+                "user_id": user_id,
+                "drive_file_id": drive_file_id,
+                "annotation_image_id": annotation_image_id,
+            },
+        ).mappings().first()
+
+        if not image:
+            raise HTTPException(
+                status_code=404,
+                detail="Assigned image not found for this user and assignment.",
+            )
+
+        rows = connection.execute(
+            text("""
+                SELECT
+                    ia.admin_annotation_id AS annotation_id,
+                    COALESCE(ia.class_id, 0) AS class_id,
+                    ia.shape_type,
+                    ia.coordinates
+                FROM ADMIN_IMAGE_ANNOTATION_TABLE ia
+                WHERE ia.admin_annotation_image_id = :annotation_image_id
+                  AND ia.admin_project_id = :project_id
+                  AND ia.image_id = :image_id
+                  AND ia.user_id = :user_id
+                ORDER BY ia.admin_annotation_id
+            """),
+            {
+                "annotation_image_id": image["admin_annotation_image_id"],
+                "project_id": project_id,
+                "image_id": image["image_id"],
+                "user_id": user_id,
+            },
+        ).mappings().all()
+
+    annotations = []
+    for row in rows:
+        item = dict(row)
+        if isinstance(item.get("coordinates"), str):
+            item["coordinates"] = json.loads(item["coordinates"])
+        annotations.append(item)
+
+    return {"annotations": annotations}
+

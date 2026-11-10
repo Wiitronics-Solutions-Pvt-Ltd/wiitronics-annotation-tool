@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import AdminLoginPage from './AdminLoginPage'
 import AdminWorkspace from './AdminWorkspace'
+import WorkspacePage from '../projects/WorkspacePage'
 
 const API_BASE = 'http://localhost:8000'
 
@@ -11,9 +12,16 @@ interface AdminAccount {
   email: string
 }
 
+interface SelectedUser {
+  user_id: number
+  username: string
+  email: string
+}
+
 export default function AdminPortal() {
   const [admin, setAdmin] = useState<AdminAccount | null>(null)
   const [checkingSession, setCheckingSession] = useState(true)
+  const [selectedUser, setSelectedUser] = useState<SelectedUser | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -29,7 +37,7 @@ export default function AdminPortal() {
           if (!cancelled) setAdmin(result.admin)
         }
       } catch {
-        // API unavailable or no valid admin session; show login.
+        // API unavailable or no valid admin session.
       } finally {
         if (!cancelled) setCheckingSession(false)
       }
@@ -66,7 +74,7 @@ export default function AdminPortal() {
     const verifyResult = await verifyResponse.json().catch(() => ({}))
 
     if (!verifyResponse.ok || !verifyResult.admin) {
-      throw new Error('Admin login succeeded, but session verification failed.')
+      throw new Error('Admin session verification failed.')
     }
 
     setAdmin(verifyResult.admin)
@@ -82,6 +90,7 @@ export default function AdminPortal() {
       throw new Error('Could not log out the administrator.')
     }
 
+    setSelectedUser(null)
     setAdmin(null)
   }
 
@@ -92,11 +101,25 @@ export default function AdminPortal() {
   if (!admin) {
     return <AdminLoginPage onLogin={handleLogin} />
   }
+  
+  if (selectedUser) {
+  return (
+    <WorkspacePage
+      userEmail={selectedUser.email}
+      onLogout={async () => setSelectedUser(null)}
+      adminMode={true}
+      selectedUserId={selectedUser.user_id}
+      onBack={() => setSelectedUser(null)}
+    />
+  )
+}
 
   return (
     <AdminWorkspace
       adminUsername={admin.username}
+      adminEmail={admin.email}
       onLogout={handleLogout}
+      onOpenWorkspace={(user) => setSelectedUser(user)}
     />
   )
 }

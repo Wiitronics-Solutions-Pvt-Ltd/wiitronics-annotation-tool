@@ -13,9 +13,6 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 
 
-# ============================================================
-# CONFIGURATION
-# ============================================================
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 load_dotenv(BACKEND_DIR / ".env")
@@ -35,9 +32,6 @@ CLASS_NAMES = {
 
 
 logger = logging.getLogger(__name__)
-# ============================================================
-# PATH HELPERS
-# ============================================================
 
 def _resolve_configured_path(
     value: str | None,
@@ -70,10 +64,6 @@ def _get_token_path() -> Path:
         "GOOGLE_OAUTH_TOKEN_FILE",
     )
 
-
-# ============================================================
-# GOOGLE DRIVE AUTHENTICATION
-# ============================================================
 
 
 def get_drive_service():
@@ -109,7 +99,6 @@ def get_drive_service():
                     "Authorize your account again."
                 )
 
-            # Retry temporary network failures during token refresh.
             for attempt in range(3):
                 try:
                     credentials.refresh(Request())
@@ -138,7 +127,6 @@ def get_drive_service():
             cache_discovery=False,
         )
 
-        # Retry temporary failures while checking Drive access.
         for attempt in range(3):
             try:
                 service.files().get(
@@ -167,9 +155,6 @@ def get_drive_service():
         raise RuntimeError(
             f"Google Drive authentication failed: {exc}"
         ) from exc
-# ============================================================
-# FILENAME HELPERS
-# ============================================================
 
 def safe_name(value: str) -> str:
 
@@ -181,9 +166,6 @@ def safe_name(value: str) -> str:
     return result[:120] or "unnamed"
 
 
-# ============================================================
-# FIND OR CREATE GOOGLE DRIVE FOLDER
-# ============================================================
 
 def find_or_create_folder(
     service,
@@ -224,10 +206,6 @@ def find_or_create_folder(
 
     return created["id"]
 
-
-# ============================================================
-# CREATE PROJECT GOOGLE DRIVE FOLDER
-# ============================================================
 
 def create_project_drive_folder(
     user_id: int,
@@ -296,9 +274,6 @@ def create_project_dataset_folders(
 
     return images_folder_id, labels_folder_id
 
-# ============================================================
-# UPLOAD FILE TO GOOGLE DRIVE
-# ============================================================
 
 def upload_bytes(
     service,
@@ -326,9 +301,6 @@ def upload_bytes(
     return result["id"]
 
 
-# ============================================================
-# LIST IMAGES FROM GOOGLE DRIVE
-# ============================================================
 
 def list_drive_images(
     folder_id: str,
@@ -400,10 +372,6 @@ def list_drive_images(
     return images
 
 
-# ============================================================
-# GET IMAGE BYTES FROM GOOGLE DRIVE
-# ============================================================
-
 def get_drive_image_bytes(
     file_id: str,
 ) -> tuple[bytes, str]:
@@ -432,9 +400,6 @@ def get_drive_image_bytes(
     return content, mime_type
 
 
-# ============================================================
-# CREATE UNIQUE GOOGLE DRIVE FOLDER
-# ============================================================
 
 def create_unique_drive_folder(
     service,
@@ -454,9 +419,6 @@ def create_unique_drive_folder(
     return result["id"]
 
 
-# ============================================================
-# GET GOOGLE DRIVE ITEM
-# ============================================================
 
 def get_drive_item(
     service,
@@ -469,9 +431,6 @@ def get_drive_item(
     ).execute()
 
 
-# ============================================================
-# MOVE FOLDER CONTENTS TO GOOGLE DRIVE TRASH
-# ============================================================
 
 def trash_drive_folder_contents(
     service,
@@ -530,11 +489,6 @@ def trash_drive_folder_contents(
         if not page_token:
             break
 
-
-# ============================================================
-# MOVE COMPLETE FOLDER TREE TO GOOGLE DRIVE TRASH
-# ============================================================
-
 def trash_drive_folder_recursive(
     service,
     folder_id: str,
@@ -551,10 +505,6 @@ def trash_drive_folder_recursive(
     ).execute()
 
 
-# ============================================================
-# FIND PROJECT ROOT FROM DATASET FOLDER
-# ============================================================
-
 def get_dataset_project_root(
     service,
     dataset_folder_id: str,
@@ -565,7 +515,6 @@ def get_dataset_project_root(
         dataset_folder_id,
     )
 
-    # Dataset replacement folders use the dataset_ prefix.
     if metadata["name"].startswith("dataset_"):
 
         parents = metadata.get("parents", [])
@@ -577,6 +526,21 @@ def get_dataset_project_root(
 
         return parents[0]
 
-    # Initial project uploads are stored directly in the
-    # project folder.
     return dataset_folder_id
+
+def create_admin_project_drive_folder(
+    project_id: int,
+    project_name: str,
+) -> tuple[str, str]:
+    """
+    Admin project structure:
+      admin/{project_id}_{project_name}/images/
+      admin/{project_id}_{project_name}/labels/
+    """
+    service = get_drive_service()
+    admin_folder_id = find_or_create_folder(service, "admin", ROOT_FOLDER_ID)
+    project_folder_name = f"{int(project_id)}_{safe_name(project_name)}"
+    project_folder_id = find_or_create_folder(
+        service, project_folder_name, admin_folder_id
+    )
+    return project_folder_id, project_folder_name

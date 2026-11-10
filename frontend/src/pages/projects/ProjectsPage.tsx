@@ -43,10 +43,14 @@ interface CreatedProject {
 
 interface ProjectsPageProps {
   onOpenProject: (projectId: number) => void
+  apiEndpoint?: string
+  showOpenProjectButton?: boolean
 }
 
 export default function ProjectsPage({
   onOpenProject,
+  apiEndpoint = '/projects/',
+  showOpenProjectButton = true,
 }: ProjectsPageProps) {
   const [projectName, setProjectName] = useState('')
   const [projectType, setProjectType] =
@@ -155,7 +159,7 @@ export default function ProjectsPage({
         body.append('files', file, relativePath)
       }
 
-      const response = await fetch(`${API_BASE}/projects/`, {
+      const response = await fetch(`${API_BASE}${apiEndpoint}`, {
         method: 'POST',
         credentials: 'include',
         body,
@@ -372,14 +376,16 @@ export default function ProjectsPage({
           <p>Files uploaded: {created.file_count}</p>
           <p>Drive folder: {created.dataset_folder_name}</p>
 
-          <button
-            className="project-upload-submit"
-            type="button"
-            onClick={() => onOpenProject(created.project_id)}
-          >
-            Open annotation environment{' '}
-            <ArrowRight size={18} />
-          </button>
+          {showOpenProjectButton && (
+            <button
+              className="project-upload-submit"
+              type="button"
+              onClick={() => onOpenProject(created.project_id)}
+            >
+              Open annotation environment{' '}
+              <ArrowRight size={18} />
+            </button>
+          )}
         </section>
       )}
     </main>

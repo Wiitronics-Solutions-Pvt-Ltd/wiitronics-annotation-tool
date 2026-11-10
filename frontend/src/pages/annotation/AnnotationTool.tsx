@@ -3,7 +3,7 @@ import '../../styles/AnnotationTool.css'
 
 const API = 'http://localhost:8000'
 
-type Status = 'annotated' | 'unannotated' | 'review'
+type Status = 'annotated' | 'unannotated'
 type Tool = 'select' | 'rectangle' | 'polygon' | 'freehand'
 type Point = { x: number; y: number }
 
@@ -13,6 +13,7 @@ interface ImageItem {
   filename: string
   status: Status
   annotation_count: number
+  saved_annotations?: number
   url?: string
 }
 
@@ -38,7 +39,7 @@ interface Workspace {
   images: ImageItem[]
   classes: AnnotationClass[]
   total_images: number
-  counts: { annotated: number; unannotated: number; review: number }
+  counts: { annotated: number; unannotated: number }
   started_at: string | null
 }
 
@@ -47,6 +48,9 @@ interface Props {
   projectName?: string
   theme: 'light' | 'dark'
   onBack?: () => void
+  readOnly?: boolean
+  adminUserId?: number
+  projectSource?: 'personal' | 'admin_assigned'
 }
 
 const headers = { 'Content-Type': 'application/json' }
@@ -101,8 +105,6 @@ const calculateBoxOverlap = (
   }
 }
 
-// Treat boxes as the same annotation when they overlap substantially.
-// The coverage check also catches a tight AI box inside a larger manual box.
 const isDuplicateAnnotation = (
   prediction: Annotation,
   existing: Annotation,
@@ -122,6 +124,9 @@ export default function AnnotationTool({
   projectName,
   theme,
   onBack,
+  readOnly = false,
+  adminUserId,
+  projectSource = 'personal',
 }: Props) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [images, setImages] = useState<ImageItem[]>([])
@@ -130,11 +135,11 @@ export default function AnnotationTool({
   const [activeIndex, setActiveIndex] = useState(0)
   const [activeClass, setActiveClass] = useState(0)
   const [tool, setTool] = useState<Tool>('rectangle')
-  const [status, setStatus] = useState<Status>('unannotated')
   const [zoom, setZoom] = useState(1)
   const [draft, setDraft] = useState<Point[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
+  const [adminEditMode, setAdminEditMode] = useState(false)
   const [message, setMessage] = useState('Loading annotation workspace...')
   const [history, setHistory] = useState<Annotation[][]>([])
   const [future, setFuture] = useState<Annotation[][]>([])
@@ -155,10 +160,6 @@ export default function AnnotationTool({
   const [trainPercent, setTrainPercent] = useState(80)
   const [valPercent, setValPercent] = useState(20)
   const [testPercent, setTestPercent] = useState(0)
-
-  const [reviewDecision, setReviewDecision] = useState<
-    'keep_for_annotation' | 'mark_unannotated'
-  >('keep_for_annotation')
 
   const [exportBusy, setExportBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -187,6 +188,9 @@ export default function AnnotationTool({
     annotation: Annotation
   } | null>(null)
 
+  const isAdminReviewMode = readOnly && typeof adminUserId === 'number'
+  const canEdit = !readOnly || (isAdminReviewMode && adminEditMode)
+
   const activeImage = images[activeIndex]
   const activeImageIdRef = useRef<string | null>(null)
   activeImageIdRef.current = activeImage?.drive_file_id ?? null
@@ -201,11 +205,12 @@ export default function AnnotationTool({
 
   // Persist Auto Save preference separately for each project.
   useEffect(() => {
+    if (!canEdit || isAdminReviewMode) return
     localStorage.setItem(
       `wiitronics-autosave-${projectId}`,
       String(autoSaveEnabled),
     )
-  }, [autoSaveEnabled, projectId])
+  }, [autoSaveEnabled, projectId, canEdit, isAdminReviewMode])
 
   // Measure canvas dimensions.
   useEffect(() => {
@@ -256,12 +261,11 @@ export default function AnnotationTool({
     ? Math.max(1, Math.round(activeSize.h * fitScale))
     : 0
 
-  // Counts reflect backend-confirmed image statuses.
+  // An image is annotated exactly when it has at least one annotation.
   const counts = useMemo(
     () => ({
-      annotated: images.filter(i => i.status === 'annotated').length,
-      unannotated: images.filter(i => i.status === 'unannotated').length,
-      review: images.filter(i => i.status === 'review').length,
+      annotated: images.filter(i => i.annotation_count > 0).length,
+      unannotated: images.filter(i => i.annotation_count === 0).length,
     }),
     [images],
   )
@@ -272,10 +276,8 @@ export default function AnnotationTool({
       ? annotations
       : annotations.filter((_, index) => index === selected)
 
-  // Display the status stored in the backend.
-  // Unsaved annotations must not change the displayed image status.
   const effectiveStatus: Status =
-    activeImage?.status ?? 'unannotated'
+    annotations.length > 0 ? 'annotated' : 'unannotated'
 
   const request = async (
     url: string,
@@ -298,7 +300,7 @@ export default function AnnotationTool({
     imageUrl: string,
     image: ImageItem,
   ) => {
-    if (!imageUrl || !image) return
+    if (!canEdit || !imageUrl || !image) return
 
     // Cancel any previous image's detection request.
     aiRequestRef.current?.abort()
@@ -481,6 +483,17 @@ export default function AnnotationTool({
       dirtyImageIdRef.current = image.drive_file_id
       setDirty(true)
       setSelected(null)
+      setImages(old =>
+        old.map(item =>
+          item.drive_file_id === image.drive_file_id
+            ? {
+                ...item,
+                status: updatedAnnotations.length > 0 ? 'annotated' : 'unannotated',
+                annotation_count: updatedAnnotations.length,
+              }
+            : item,
+        ),
+      )
 
       setMessage(
         `Added ${newPredictions.length} new plate(s). ${predictions.length - newPredictions.length} duplicate(s) skipped.`,
@@ -512,6 +525,7 @@ export default function AnnotationTool({
   // The toggle controls the mode. Detection is started by the effect
   // only after the selected image's saved annotations have loaded.
   const toggleAI = (enabled: boolean) => {
+    if (!canEdit) return
     setAiEnabled(enabled)
 
     if (!enabled) {
@@ -532,7 +546,8 @@ export default function AnnotationTool({
 
   useEffect(() => {
     if (
-      !aiEnabled ||
+  !canEdit ||
+  !aiEnabled ||
       !activeImage ||
       !activeUrl ||
       !classes.length ||
@@ -549,6 +564,7 @@ export default function AnnotationTool({
     void runAIDetection(activeUrl, activeImage)
   }, [
     aiEnabled,
+    canEdit,
     activeImage?.drive_file_id,
     activeUrl,
     classes,
@@ -560,12 +576,33 @@ export default function AnnotationTool({
     try {
       setMessage('Loading images from Google Drive...')
 
-      const data: Workspace = await request(
-        `/annotations/${projectId}/workspace`,
-      )
+      if (readOnly && !adminUserId) {
+        throw new Error('Admin view is missing the selected user ID.')
+      }
+
+const workspaceEndpoint =
+  projectSource === 'admin_assigned'
+    ? `/annotations/assigned/${projectId}/workspace`
+    : readOnly
+      ? `/annotations/admin/users/${adminUserId}/projects/${projectId}/annotation-workspace`
+      : `/annotations/${projectId}/workspace`
+
+const data: Workspace = await request(workspaceEndpoint)
+
+      const normalizedImages: ImageItem[] = data.images.map(image => {
+        const annotationCount = Number(
+          image.saved_annotations ?? image.annotation_count ?? 0,
+        )
+
+        return {
+          ...image,
+          annotation_count: annotationCount,
+          status: annotationCount > 0 ? 'annotated' : 'unannotated',
+        }
+      })
 
       setWorkspace(data)
-      setImages(data.images)
+      setImages(normalizedImages)
       setClasses(data.classes)
       setActiveClass(data.classes[0]?.class_id ?? 0)
 
@@ -577,7 +614,7 @@ export default function AnnotationTool({
           : 'Could not load workspace',
       )
     }
-  }, [projectId])
+  }, [projectId, readOnly, adminUserId, projectSource])
 
   useEffect(() => {
     void loadWorkspace()
@@ -593,9 +630,13 @@ export default function AnnotationTool({
 
         try {
           const response = await fetch(
-            `${API}/annotations/${projectId}/images/${encodeURIComponent(
-              image.drive_file_id,
-            )}`,
+            `${API}${
+              projectSource === 'admin_assigned'
+                ? `/annotations/assigned/${projectId}/images`
+                : readOnly
+                  ? `/annotations/admin/users/${adminUserId}/projects/${projectId}/images`
+                  : `/annotations/${projectId}/images`
+            }/${encodeURIComponent(image.drive_file_id)}`,
             { credentials: 'include' },
           )
 
@@ -642,7 +683,7 @@ export default function AnnotationTool({
     return () => {
       cancelled = true
     }
-  }, [images, imageUrls, projectId])
+  }, [images, imageUrls, projectId, readOnly, adminUserId, projectSource])
 
   // Load saved annotations for the selected image.
   // A request counter prevents a slower previous image request from
@@ -653,11 +694,14 @@ export default function AnnotationTool({
       setAnnotationsLoadedFor(null)
 
       try {
-        const data = await request(
-          `/annotations/${projectId}/images/${encodeURIComponent(
-            image.drive_file_id,
-          )}/annotations`,
-        )
+        const annotationsEndpoint =
+          projectSource === 'admin_assigned'
+            ? `/annotations/assigned/${projectId}/images/${encodeURIComponent(image.drive_file_id)}/annotations`
+            : readOnly
+              ? `/annotations/admin/users/${adminUserId}/projects/${projectId}/images/${encodeURIComponent(image.drive_file_id)}/annotations?annotation_image_id=${encodeURIComponent(String(image.annotation_image_id))}`
+              : `/annotations/${projectId}/images/${encodeURIComponent(image.drive_file_id)}/annotations`
+
+        const data = await request(annotationsEndpoint)
 
         if (requestId !== annotationLoadRequestRef.current) return
         if (activeImageIdRef.current !== image.drive_file_id) return
@@ -673,7 +717,21 @@ export default function AnnotationTool({
         dirtyImageIdRef.current = null
         setAnnotations(loaded)
         setDirty(false)
-        setStatus(image.status)
+
+        const loadedStatus: Status =
+          loaded.length > 0 ? 'annotated' : 'unannotated'
+
+        setImages(old =>
+          old.map(item =>
+            item.drive_file_id === image.drive_file_id
+              ? {
+                  ...item,
+                  status: loadedStatus,
+                  annotation_count: loaded.length,
+                }
+              : item,
+          ),
+        )
         setSelected(null)
         setDraft([])
         setHistory([])
@@ -688,8 +746,7 @@ export default function AnnotationTool({
             : 'Could not load annotations',
         )
       }
-    },
-    [projectId],
+   }, [projectId, readOnly, adminUserId, projectSource]
   )
 
   useEffect(() => {
@@ -715,8 +772,10 @@ export default function AnnotationTool({
     }
   }, [])
 
-  // Record annotation changes.
+  // Record annotation changes. Status is derived from whether annotations exist.
   const record = (next: Annotation[]) => {
+    if (!canEdit) return
+
     setHistory(old => [...old, annotations])
     setFuture([])
     annotationsRef.current = next
@@ -724,40 +783,71 @@ export default function AnnotationTool({
     dirtyImageIdRef.current = activeImage?.drive_file_id ?? null
     setDirty(true)
 
-    setStatus(old =>
-      old === 'review' && next.length > 0
-        ? 'review'
-        : next.length > 0
-          ? 'annotated'
-          : 'unannotated',
+    const nextStatus: Status =
+      next.length > 0 ? 'annotated' : 'unannotated'
+
+    setImages(old =>
+      old.map((image, index) =>
+        index === activeIndex
+          ? {
+              ...image,
+              status: nextStatus,
+              annotation_count: next.length,
+            }
+          : image,
+      ),
     )
 
     setSelected(null)
   }
 
-  // Undo.
+  // Undo. Keep the image's two-state status synchronized with the restored data.
   const undo = () => {
-    if (!history.length) return
+    if (!canEdit || !history.length) return
 
+    const previousAnnotations = history[history.length - 1]
     setFuture(old => [annotations, ...old])
-    annotationsRef.current = history[history.length - 1]
-    setAnnotations(history[history.length - 1])
+    annotationsRef.current = previousAnnotations
+    setAnnotations(previousAnnotations)
     dirtyImageIdRef.current = activeImage?.drive_file_id ?? null
     setDirty(true)
     setHistory(old => old.slice(0, -1))
+    setImages(old =>
+      old.map((image, index) =>
+        index === activeIndex
+          ? {
+              ...image,
+              status: previousAnnotations.length > 0 ? 'annotated' : 'unannotated',
+              annotation_count: previousAnnotations.length,
+            }
+          : image,
+      ),
+    )
     setSelected(null)
   }
 
-  // Redo.
+  // Redo. Keep the image's two-state status synchronized with the restored data.
   const redo = () => {
-    if (!future.length) return
+    if (!canEdit || !future.length) return
 
+    const nextAnnotations = future[0]
     setHistory(old => [...old, annotations])
-    annotationsRef.current = future[0]
-    setAnnotations(future[0])
+    annotationsRef.current = nextAnnotations
+    setAnnotations(nextAnnotations)
     dirtyImageIdRef.current = activeImage?.drive_file_id ?? null
     setDirty(true)
     setFuture(old => old.slice(1))
+    setImages(old =>
+      old.map((image, index) =>
+        index === activeIndex
+          ? {
+              ...image,
+              status: nextAnnotations.length > 0 ? 'annotated' : 'unannotated',
+              annotation_count: nextAnnotations.length,
+            }
+          : image,
+      ),
+    )
     setSelected(null)
   }
 
@@ -783,6 +873,7 @@ export default function AnnotationTool({
   const startDrawing = (
     event: React.PointerEvent<SVGSVGElement>,
   ) => {
+    if (!canEdit) return
     if (tool === 'select') {
       setSelected(null)
       return
@@ -807,6 +898,7 @@ export default function AnnotationTool({
   const moveDrawing = (
     event: React.PointerEvent<SVGSVGElement>,
   ) => {
+    if (!canEdit) return
     const point = getPoint(event)
 
     if (tool === 'select' && dragStart.current) {
@@ -847,6 +939,7 @@ export default function AnnotationTool({
 
   // Finish drawing.
   const endDrawing = () => {
+    if (!canEdit) return
     if (tool === 'select') {
       dragStart.current = null
       return
@@ -901,7 +994,7 @@ export default function AnnotationTool({
 
   // Finish polygon.
   const finishPolygon = () => {
-    if (draft.length < 3) return
+    if (!canEdit || draft.length < 3) return
 
     record([
       ...annotations,
@@ -921,6 +1014,7 @@ export default function AnnotationTool({
     index: number,
     event: React.PointerEvent,
   ) => {
+    if (!canEdit) return
     event.stopPropagation()
 
     setSelected(index)
@@ -936,7 +1030,7 @@ export default function AnnotationTool({
 
   // Delete only the selected annotation.
   const deleteSelected = () => {
-    if (selected === null) return
+    if (!canEdit || selected === null) return
 
     record(
       annotations.filter((_, index) => index !== selected),
@@ -945,7 +1039,7 @@ export default function AnnotationTool({
 
   // Save annotations only. Export/download is a separate action.
   const save = async (): Promise<boolean> => {
-    if (!activeImage) return false
+    if (!canEdit || !activeImage) return false
 
     // Never save an empty/stale state while a newly opened image is loading.
     if (annotationsLoadedFor !== activeImage.drive_file_id) return false
@@ -961,17 +1055,19 @@ export default function AnnotationTool({
     setBusy(true)
 
     try {
+      const saveEndpoint =
+        projectSource === 'admin_assigned'
+          ? `/annotations/assigned/${projectId}/images/${encodeURIComponent(activeImage.drive_file_id)}/annotations`
+          : isAdminReviewMode
+            ? `/annotations/admin/users/${adminUserId}/projects/${projectId}/images/${encodeURIComponent(activeImage.drive_file_id)}/annotations?annotation_image_id=${encodeURIComponent(String(activeImage.annotation_image_id))}`
+            : `/annotations/${projectId}/images/${encodeURIComponent(activeImage.drive_file_id)}/annotations`
+
       const data = await request(
-        `/annotations/${projectId}/images/${encodeURIComponent(
-          activeImage.drive_file_id,
-        )}/annotations`,
+        saveEndpoint,
         {
           method: 'PUT',
           headers,
-          body: JSON.stringify({
-            annotations,
-            status: status === 'review' ? 'review' : undefined,
-          }),
+          body: JSON.stringify({ annotations }),
         },
       )
 
@@ -980,19 +1076,18 @@ export default function AnnotationTool({
           index === activeIndex
             ? {
                 ...image,
-                status: data.status,
-                annotation_count: data.annotation_count,
+                status: annotations.length > 0 ? 'annotated' : 'unannotated',
+                annotation_count: annotations.length,
               }
             : image,
         ),
       )
 
-      setStatus(data.status)
       dirtyImageIdRef.current = null
       setDirty(false)
 
       setMessage(
-        `Saved ${data.annotation_count} annotations. ${
+        `Saved ${annotations.length} annotations. ${
           data.label?.filename || 'Label state updated'
         }.`,
       )
@@ -1011,7 +1106,7 @@ export default function AnnotationTool({
   // Download opens the export dialog.
   // It never silently saves when Auto Save is OFF.
   const openDownload = async () => {
-    if (busy) return
+    if (!canEdit || busy) return
 
     if (draft.length > 0) {
       setMessage(
@@ -1038,7 +1133,8 @@ export default function AnnotationTool({
   // Automatically persist edits only when Auto Save is enabled.
   useEffect(() => {
     if (
-      !autoSaveEnabled ||
+  !canEdit ||
+  !autoSaveEnabled ||
       !dirty ||
       !activeImage ||
       annotationsLoadedFor !== activeImage.drive_file_id ||
@@ -1060,51 +1156,10 @@ export default function AnnotationTool({
     activeImage?.drive_file_id,
     annotationsLoadedFor,
     annotations,
-    status,
     draft.length,
     busy,
+    canEdit,
   ])
-
-  // Only Review can be manually selected.
-  const changeStatus = async (next: Status) => {
-    if (!activeImage || next !== 'review') return
-
-    if (annotations.length === 0) {
-      setMessage(
-        'Add at least one annotation before sending this image for review.',
-      )
-      return
-    }
-
-    setStatus('review')
-
-    try {
-      await request(
-        `/annotations/${projectId}/images/${encodeURIComponent(
-          activeImage.drive_file_id,
-        )}/status?status=review`,
-        { method: 'PATCH' },
-      )
-
-      setImages(old =>
-        old.map((image, index) =>
-          index === activeIndex
-            ? { ...image, status: 'review' }
-            : image,
-        ),
-      )
-
-      setMessage('Image marked for review.')
-    } catch (error) {
-      setStatus('annotated')
-
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : 'Status update failed',
-      )
-    }
-  }
 
   // Navigate between images.
   const goTo = async (index: number) => {
@@ -1124,7 +1179,7 @@ export default function AnnotationTool({
       return
     }
 
-    if (dirty) {
+    if (canEdit && dirty) {
       if (!autoSaveEnabled) {
         setMessage(
           'Unsaved changes. Click Save or press Ctrl+S before changing images.',
@@ -1144,7 +1199,7 @@ export default function AnnotationTool({
   const handleBack = async () => {
     if (!onBack) return
 
-    if (dirty) {
+    if (canEdit && dirty) {
       if (!autoSaveEnabled) {
         setMessage(
           'Unsaved changes. Click Save or press Ctrl+S before leaving this page.',
@@ -1199,6 +1254,7 @@ export default function AnnotationTool({
   // Keyboard shortcuts.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (!canEdit) return
       const target = event.target as HTMLElement
 
       if (
@@ -1270,6 +1326,7 @@ export default function AnnotationTool({
 
   // Export dataset.
   const exportDataset = async () => {
+    if (!canEdit || isAdminReviewMode) return
     if (
       trainPercent + valPercent + testPercent !==
       100
@@ -1294,7 +1351,7 @@ export default function AnnotationTool({
             train_percent: trainPercent,
             val_percent: valPercent,
             test_percent: testPercent,
-            review_decision: reviewDecision,
+            review_decision: 'keep_for_annotation',
           }),
         },
       )
@@ -1347,9 +1404,10 @@ export default function AnnotationTool({
 
     const common = {
       key: annotation.id || index,
-      onPointerDown: (
-        event: React.PointerEvent<SVGElement>,
-      ) => selectAnnotation(index, event),
+      onPointerDown: !canEdit
+        ? undefined
+        : (event: React.PointerEvent<SVGElement>) =>
+            selectAnnotation(index, event),
     }
 
     if (annotation.shape_type === 'rectangle') {
@@ -1414,51 +1472,89 @@ export default function AnnotationTool({
           <span className="ann-online-dot" />
           Workspace
 
-          {/* Auto Save toggle */}
-          <label className="ann-autosave-toggle">
-            <span>Auto Save</span>
+          {isAdminReviewMode && (
+            <button
+              type="button"
+              className={`ann-admin-mode-toggle ${adminEditMode ? 'editing' : ''}`}
+              style={{ border: '1px solid #6658e8', borderRadius: 8, padding: '8px 12px', fontWeight: 600, color: adminEditMode ? '#fff' : '#5145cd', background: adminEditMode ? '#6255df' : '#f1efff', cursor: busy ? 'not-allowed' : 'pointer' }}
+              disabled={busy}
+              onClick={async () => {
+                if (adminEditMode) {
+                  if (dirty) {
+                    const saved = await save()
+                    if (!saved) return
+                  }
+                  setAdminEditMode(false)
+                  setAiEnabled(false)
+                  setDraft([])
+                  setSelected(null)
+                  setTool('rectangle')
+                  setMessage('Admin review is now in view-only mode.')
+                } else {
+                  setAdminEditMode(true)
+                  setMessage("Edit mode enabled. Changes will be saved to the selected user's assigned annotation records.")
+                }
+              }}
+              title="Switch between read-only review and editing the selected user's annotations"
+            >
+              {adminEditMode ? 'Edit mode · On' : 'View mode · On'}
+            </button>
+          )}
 
-            <input
-              type="checkbox"
-              checked={autoSaveEnabled}
-              onChange={event =>
-                setAutoSaveEnabled(event.target.checked)
-              }
-              aria-label="Enable automatic saving"
-            />
+          {canEdit && (
+            <>
+              <label className="ann-autosave-toggle">
+                <span>Auto Save</span>
+                <input
+                  type="checkbox"
+                  checked={autoSaveEnabled}
+                  onChange={event =>
+                    setAutoSaveEnabled(event.target.checked)
+                  }
+                  aria-label="Enable automatic saving"
+                />
+                <span className="ann-toggle-slider" />
+                <span className="ann-autosave-state">
+                  {autoSaveEnabled ? 'On' : 'Off'}
+                </span>
+              </label>
 
-            <span className="ann-toggle-slider" />
+              {!isAdminReviewMode && (
+                <button
+                  onClick={() => void save()}
+                  disabled={!activeImage || busy || autoSaveEnabled}
+                  title={
+                    autoSaveEnabled
+                      ? 'Automatic saving is enabled'
+                      : 'Save annotations only'
+                  }
+                >
+                  {busy ? 'Saving...' : 'Save · Ctrl+S'}
+                </button>
+              )}
 
-            <span className="ann-autosave-state">
-              {autoSaveEnabled ? 'On' : 'Off'}
-            </span>
-          </label>
+              {!isAdminReviewMode && (
+                <button
+                  onClick={() => void openDownload()}
+                  disabled={!activeImage || busy}
+                  title="Open dataset download options"
+                >
+                  Download
+                </button>
+              )}
+            </>
+          )}
 
-          {/* Save button: saves only, never opens export */}
-          <button
-            onClick={() => void save()}
-            disabled={
-              !activeImage ||
-              busy ||
-              autoSaveEnabled
-            }
-            title={
-              autoSaveEnabled
-                ? 'Automatic saving is enabled'
-                : 'Save annotations only'
-            }
-          >
-            {busy ? 'Saving...' : 'Save · Ctrl+S'}
-          </button>
-
-          {/* Download button: opens export separately */}
-          <button
-            onClick={() => void openDownload()}
-            disabled={!activeImage || busy}
-            title="Open dataset download options"
-          >
-            Download
-          </button>
+          {isAdminReviewMode && adminEditMode && (
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={!activeImage || busy || !dirty}
+              title="Save edits to the selected user's assigned annotations"
+            >
+              {busy ? 'Saving...' : 'Save changes'}
+            </button>
+          )}
 
           {onBack && (
             <button onClick={() => void handleBack()}>
@@ -1534,65 +1630,48 @@ export default function AnnotationTool({
         <main className="ann-main">
           <div className="ann-toolbar">
             <div className="ann-tool-group">
-              {(
-                [
-                  ['select', 'Select'],
-                  ['rectangle', '□ Rectangle · W'],
-                  ['polygon', '⬡ Polygon · Q'],
-                  ['freehand', '✎ Freehand · F'],
-                ] as [Tool, string][]
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  className={
-                    tool === value ? 'chosen' : ''
-                  }
-                  onClick={() => {
-                    setTool(value)
-                    setDraft([])
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-<button
-  type="button"
-  className={`ann-ai-toggle ${
-    aiEnabled ? 'ai-active' : ''
-  }`}
-  onClick={() => toggleAI(!aiEnabled)}
-  disabled={!activeImage}
-  title="Enable or disable AI number plate detection"
->
-  <span>✦</span>
-
-  AI Assist
-
-  <span className="ann-ai-state">
-    {aiLoading
-      ? 'Detecting...'
-      : aiEnabled
-        ? 'ON'
-        : 'OFF'}
-  </span>
-</button>
-
+              {canEdit && (
+                <>
+                  {([
+                    ['select', 'Select'],
+                    ['rectangle', '□ Rectangle · W'],
+                    ['polygon', '⬡ Polygon · Q'],
+                    ['freehand', '✎ Freehand · F'],
+                  ] as [Tool, string][]).map(([value, label]) => (
+                    <button
+                      key={value}
+                      className={tool === value ? 'chosen' : ''}
+                      onClick={() => {
+                        setTool(value)
+                        setDraft([])
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className={`ann-ai-toggle ${aiEnabled ? 'ai-active' : ''}`}
+                    onClick={() => toggleAI(!aiEnabled)}
+                    disabled={!activeImage}
+                    title="Enable or disable AI number plate detection"
+                  >
+                    <span>✦</span> AI Assist
+                    <span className="ann-ai-state">
+                      {aiLoading ? 'Detecting...' : aiEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                </>
+              )}
             </div>
 
             <div className="ann-tool-group ann-zoom">
-              <button
-                onClick={undo}
-                disabled={!history.length}
-              >
-                ↶
-              </button>
-
-              <button
-                onClick={redo}
-                disabled={!future.length}
-              >
-                ↷
-              </button>
+              {canEdit && (
+                <>
+                  <button onClick={undo} disabled={!history.length}>↶</button>
+                  <button onClick={redo} disabled={!future.length}>↷</button>
+                </>
+              )}
 
               <button
                 onClick={() =>
@@ -1746,28 +1825,9 @@ export default function AnnotationTool({
               >
                 <i />
 
-                {effectiveStatus === 'annotated'
-                  ? 'Annotated'
-                  : effectiveStatus === 'unannotated'
-                    ? 'Unannotated'
-                    : 'Review'}
+                {effectiveStatus === 'annotated' ? 'Annotated' : 'Unannotated'}
               </span>
 
-              <button
-                type="button"
-                className={`ann-review-button ${
-                  status === 'review' ? 'selected' : ''
-                }`}
-                onClick={() => void changeStatus('review')}
-                disabled={
-                  !annotations.length ||
-                  status === 'review'
-                }
-              >
-                {status === 'review'
-                  ? 'In review'
-                  : 'Send for review'}
-              </button>
             </div>
           </section>
 
@@ -1827,7 +1887,7 @@ export default function AnnotationTool({
                 className={`ann-object ${
                   selected === index ? 'selected' : ''
                 }`}
-                onClick={() => {
+                onClick={!canEdit ? undefined : () => {
                   setSelected(index)
                   setTool('select')
                 }}
@@ -1848,20 +1908,22 @@ export default function AnnotationTool({
               </button>
             ))}
 
-            <button
-              className="ann-delete"
-              onClick={deleteSelected}
-              disabled={selected === null}
-              title="Discard the selected object only"
-            >
-              Discard selected
-            </button>
+            {canEdit && (
+              <button
+                className="ann-delete"
+                onClick={deleteSelected}
+                disabled={selected === null}
+                title="Discard the selected object only"
+              >
+                Discard selected
+              </button>
+            )}
           </section>
         </aside>
       </div>
 
       {/* DOWNLOAD / EXPORT DIALOG */}
-      {exportOpen && (
+      {!isAdminReviewMode && !readOnly && exportOpen && (
         <div
           className="ann-export-backdrop"
           role="presentation"
@@ -1915,10 +1977,6 @@ export default function AnnotationTool({
                 <span>Unannotated</span>
               </div>
 
-              <div>
-                <b>{counts.review}</b>
-                <span>Review</span>
-              </div>
             </div>
 
             <label className="ann-export-label">
@@ -1946,39 +2004,6 @@ export default function AnnotationTool({
                   }
                 />
                 Images + labels (ZIP)
-              </label>
-            </div>
-
-            <label className="ann-export-label">
-              How should review images be handled?
-            </label>
-
-            <div className="ann-export-options ann-export-review">
-              <label>
-                <input
-                  type="radio"
-                  checked={
-                    reviewDecision === 'keep_for_annotation'
-                  }
-                  onChange={() =>
-                    setReviewDecision('keep_for_annotation')
-                  }
-                />
-                Include reviewed images that already have
-                labels as annotated
-              </label>
-
-              <label>
-                <input
-                  type="radio"
-                  checked={
-                    reviewDecision === 'mark_unannotated'
-                  }
-                  onChange={() =>
-                    setReviewDecision('mark_unannotated')
-                  }
-                />
-                Move reviewed images to unannotated
               </label>
             </div>
 
@@ -2081,9 +2106,6 @@ export default function AnnotationTool({
             {counts.unannotated} Unannotated
           </b>
 
-          <b className="blue-text">
-            {counts.review} Review
-          </b>
 
           <span>
             {annotations.length} objects in current image

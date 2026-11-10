@@ -7,10 +7,11 @@ from app.db.session import engine
 from app.api.routes.auth import router as auth_router
 from app.api.routes.admin import router as admin_router
 from app.api.routes.projects import router as projects_router
+from app.api.routes.admin_router import router as admin_project_router
 from app.services.drive_oauth import router as drive_oauth_router
 from app.api.routes.annotation import router as annotation_router
 from app.api.routes.ai_annotation import router as ai_annotation_router
-
+from app.api.routes.admin_share import router as admin_share_router
 app = FastAPI(
     title="Wiitronics Annotation Tool API",
     version="0.1.0",
@@ -19,9 +20,12 @@ app = FastAPI(
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(projects_router)
+app.include_router(admin_project_router)
 app.include_router(drive_oauth_router)
 app.include_router(annotation_router)
 app.include_router(ai_annotation_router)
+app.include_router(admin_share_router)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[

@@ -1,4 +1,3 @@
-
 import {
   Activity,
   Boxes,
@@ -28,6 +27,7 @@ type AppSidebarProps = {
   onLogout: () => void
   collapsed: boolean
   onToggleCollapsed: () => void
+  adminMode?: boolean
 }
 
 const navigation = [
@@ -46,11 +46,16 @@ export default function AppSidebar({
   onLogout,
   collapsed,
   onToggleCollapsed,
+  adminMode = false,
 }: AppSidebarProps) {
   const initials = userEmail
     .split('@')[0]
     .slice(0, 2)
     .toUpperCase()
+
+  const visibleNavigation = navigation.filter(({ id }) =>
+    adminMode ? id === 'projects' : true,
+  )
 
   return (
     <aside className={`app-sidebar ${collapsed ? 'sidebar-collapsed' : ''}`}>
@@ -76,10 +81,14 @@ export default function AppSidebar({
         </button>
       </div>
 
-      {!collapsed && <div className="sidebar-section-label">WORKSPACE</div>}
+      {!collapsed && (
+        <div className="sidebar-section-label">
+          {adminMode ? 'ADMIN REVIEW' : 'WORKSPACE'}
+        </div>
+      )}
 
       <nav className="sidebar-nav" aria-label="Workspace navigation">
-        {navigation.map(({ id, label, icon: Icon }) => (
+        {visibleNavigation.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
@@ -96,7 +105,7 @@ export default function AppSidebar({
         ))}
       </nav>
 
-      {!collapsed && (
+      {!adminMode && !collapsed && (
         <div className="sidebar-team-card">
           <div className="team-card-icon">
             <Users size={18} />
@@ -112,7 +121,7 @@ export default function AppSidebar({
         {!collapsed && (
           <div className="sidebar-status">
             <span className="status-dot" />
-            <span>Workspace ready</span>
+            <span>{adminMode ? 'Read-only review' : 'Workspace ready'}</span>
             <Activity size={15} />
           </div>
         )}

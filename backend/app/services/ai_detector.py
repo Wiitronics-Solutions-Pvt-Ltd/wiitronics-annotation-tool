@@ -91,7 +91,6 @@ class PlateDetector:
 
             for box in result.boxes:
 
-                # Class information.
                 class_index = int(
                     box.cls[0].item()
                 )
