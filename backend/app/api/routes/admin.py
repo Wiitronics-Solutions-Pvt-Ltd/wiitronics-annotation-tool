@@ -804,8 +804,10 @@ async def admin_create_project_with_dataset(
 
         service = get_drive_service()
         project_folder_id, project_folder_name = create_admin_project_drive_folder(
-            project_id, project_name
-        )
+    project_id,
+    project_name,
+    class_name,
+)
         images_folder_id, _labels_folder_id = create_project_dataset_folders(service, project_folder_id)
 
         for relative_name, content in prepared:

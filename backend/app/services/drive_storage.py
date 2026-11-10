@@ -527,20 +527,48 @@ def get_dataset_project_root(
         return parents[0]
 
     return dataset_folder_id
-
 def create_admin_project_drive_folder(
     project_id: int,
     project_name: str,
+    class_name: str,
 ) -> tuple[str, str]:
     """
     Admin project structure:
-      admin/{project_id}_{project_name}/images/
-      admin/{project_id}_{project_name}/labels/
+
+    plates/
+        1_Project_A/
+            images/
+            labels/
+
+    characters/
+        2_Project_B/
+            images/
+            labels/
     """
+
+    normalized_class = (class_name or "").strip().lower()
+
+    if normalized_class not in CLASS_NAMES:
+        raise ValueError("Unsupported annotation class.")
+
     service = get_drive_service()
-    admin_folder_id = find_or_create_folder(service, "admin", ROOT_FOLDER_ID)
-    project_folder_name = f"{int(project_id)}_{safe_name(project_name)}"
-    project_folder_id = find_or_create_folder(
-        service, project_folder_name, admin_folder_id
+
+    # 1. Find or create the selected class folder
+    class_folder_id = find_or_create_folder(
+        service,
+        normalized_class,
+        ROOT_FOLDER_ID,
     )
+
+    # 2. Create the admin project folder inside that class
+    project_folder_name = (
+        f"{int(project_id)}_{safe_name(project_name)}"
+    )
+
+    project_folder_id = find_or_create_folder(
+        service,
+        project_folder_name,
+        class_folder_id,
+    )
+
     return project_folder_id, project_folder_name

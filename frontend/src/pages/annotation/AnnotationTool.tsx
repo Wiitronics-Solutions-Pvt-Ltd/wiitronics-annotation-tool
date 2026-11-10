@@ -212,27 +212,37 @@ export default function AnnotationTool({
     )
   }, [autoSaveEnabled, projectId, canEdit, isAdminReviewMode])
 
-  // Measure canvas dimensions.
+  // Measure canvas inner dimensions accurately.
   useEffect(() => {
     const element = canvasAreaRef.current
     if (!element) return
 
     const measure = () => {
-      const rect = element.getBoundingClientRect()
-
-      if (rect.width > 0 && rect.height > 0) {
+      const w = element.clientWidth
+      const h = element.clientHeight
+      if (w > 0 && h > 0) {
         setCanvasBounds({
-          width: rect.width,
-          height: rect.height,
+          width: w,
+          height: h,
         })
       }
     }
 
     measure()
 
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const cr = entry.contentRect
+        if (cr.width > 0 && cr.height > 0) {
+          setCanvasBounds({
+            width: Math.round(cr.width),
+            height: Math.round(cr.height),
+          })
+        }
+      }
+    })
 
+    observer.observe(element)
     window.addEventListener('resize', measure)
 
     return () => {
@@ -241,23 +251,25 @@ export default function AnnotationTool({
     }
   }, [])
 
-  // Fit the complete image inside the visible canvas.
+  // 48px padding (24px each side) ensures the image has clean breathing room and never touches the edges.
+  const padding = 48
+  const availableWidth = Math.max(10, canvasBounds.width - padding)
+  const availableHeight = Math.max(10, canvasBounds.height - padding)
+
+  // Calculate the scale needed to fit the complete image inside the canvas.
   const fitScale =
-    activeSize && canvasBounds.width > 0 && canvasBounds.height > 0
-      ? Math.max(
-          0.01,
-          Math.min(
-            (canvasBounds.width - 40) / activeSize.w,
-            (canvasBounds.height - 40) / activeSize.h,
-          ),
+    activeSize && activeSize.w > 0 && activeSize.h > 0 && availableWidth > 0 && availableHeight > 0
+      ? Math.min(
+          availableWidth / activeSize.w,
+          availableHeight / activeSize.h,
         )
       : 0
 
-  const canvasWidth = activeSize
+  const canvasWidth = activeSize && fitScale > 0
     ? Math.max(1, Math.round(activeSize.w * fitScale))
     : 0
 
-  const canvasHeight = activeSize
+  const canvasHeight = activeSize && fitScale > 0
     ? Math.max(1, Math.round(activeSize.h * fitScale))
     : 0
 
@@ -296,6 +308,7 @@ export default function AnnotationTool({
 
     return data
   }
+
   const runAIDetection = async (
     imageUrl: string,
     image: ImageItem,
@@ -353,9 +366,6 @@ export default function AnnotationTool({
         throw new Error('AI response does not contain a detections array')
       }
 
-      console.log('YOLO API detections:', data.detections)
-      console.log('Available project classes:', classes)
-
       const predictions: Annotation[] = data.detections
         .map((detection: any): Annotation | null => {
           if (
@@ -364,13 +374,9 @@ export default function AnnotationTool({
             typeof detection.x2 !== 'number' ||
             typeof detection.y2 !== 'number'
           ) {
-            console.warn('Skipping detection with invalid coordinates:', detection)
             return null
           }
 
-          // This tool currently has one project class: Plate.
-          // Map the model's only class to that project class even if
-          // its internal name differs (e.g. "license_plate").
           const detectedClassName = String(
             detection.class_name ?? '',
           )
@@ -396,10 +402,6 @@ export default function AnnotationTool({
                 )
 
           if (!targetClass) {
-            console.warn(
-              'No matching project class for AI detection:',
-              detection.class_name,
-            )
             return null
           }
 
@@ -409,7 +411,6 @@ export default function AnnotationTool({
           const y2 = Math.max(0, Math.min(1, detection.y2))
 
           if (x2 <= x1 || y2 <= y1) {
-            console.warn('Skipping invalid bounding box:', detection)
             return null
           }
 
@@ -436,15 +437,12 @@ export default function AnnotationTool({
       if (!predictions.length) {
         setMessage(
           data.detections.length
-            ? 'AI returned detections, but none could be mapped to a project class. Check the project classes and API response.'
+            ? 'AI returned detections, but none could be mapped to a project class.'
             : 'No number plates detected. You can annotate this image manually.',
         )
         return
       }
 
-      // Compare against the latest annotation state (not the state captured
-      // when the asynchronous AI request started). Existing manual or AI
-      // annotations are preserved; only genuinely new boxes are appended.
       const currentAnnotations = annotationsRef.current
       const newPredictions: Annotation[] = []
 
@@ -455,7 +453,6 @@ export default function AnnotationTool({
         ].some(existing => isDuplicateAnnotation(prediction, existing))
 
         if (duplicateExists) {
-          console.info('Skipping duplicate AI plate prediction:', prediction)
           continue
         }
 
@@ -506,7 +503,6 @@ export default function AnnotationTool({
         return
       }
 
-      // Permit a retry after a real failure.
       aiRunKeyRef.current = null
 
       setMessage(
@@ -522,8 +518,6 @@ export default function AnnotationTool({
     }
   }
 
-  // The toggle controls the mode. Detection is started by the effect
-  // only after the selected image's saved annotations have loaded.
   const toggleAI = (enabled: boolean) => {
     if (!canEdit) return
     setAiEnabled(enabled)
@@ -546,8 +540,8 @@ export default function AnnotationTool({
 
   useEffect(() => {
     if (
-  !canEdit ||
-  !aiEnabled ||
+      !canEdit ||
+      !aiEnabled ||
       !activeImage ||
       !activeUrl ||
       !classes.length ||
@@ -580,14 +574,14 @@ export default function AnnotationTool({
         throw new Error('Admin view is missing the selected user ID.')
       }
 
-const workspaceEndpoint =
-  projectSource === 'admin_assigned'
-    ? `/annotations/assigned/${projectId}/workspace`
-    : readOnly
-      ? `/annotations/admin/users/${adminUserId}/projects/${projectId}/annotation-workspace`
-      : `/annotations/${projectId}/workspace`
+      const workspaceEndpoint =
+        projectSource === 'admin_assigned'
+          ? `/annotations/assigned/${projectId}/workspace`
+          : readOnly
+            ? `/annotations/admin/users/${adminUserId}/projects/${projectId}/annotation-workspace`
+            : `/annotations/${projectId}/workspace`
 
-const data: Workspace = await request(workspaceEndpoint)
+      const data: Workspace = await request(workspaceEndpoint)
 
       const normalizedImages: ImageItem[] = data.images.map(image => {
         const annotationCount = Number(
@@ -686,8 +680,6 @@ const data: Workspace = await request(workspaceEndpoint)
   }, [images, imageUrls, projectId, readOnly, adminUserId, projectSource])
 
   // Load saved annotations for the selected image.
-  // A request counter prevents a slower previous image request from
-  // overwriting annotations belonging to the currently selected image.
   const loadAnnotations = useCallback(
     async (image: ImageItem) => {
       const requestId = ++annotationLoadRequestRef.current
@@ -746,7 +738,8 @@ const data: Workspace = await request(workspaceEndpoint)
             : 'Could not load annotations',
         )
       }
-   }, [projectId, readOnly, adminUserId, projectSource]
+    },
+    [projectId, readOnly, adminUserId, projectSource],
   )
 
   useEffect(() => {
@@ -760,19 +753,16 @@ const data: Workspace = await request(workspaceEndpoint)
     }
 
     return () => {
-      // Invalidate an in-flight load when the selected image changes.
       annotationLoadRequestRef.current += 1
     }
   }, [activeImage?.drive_file_id, loadAnnotations])
 
-  // Release image preview URLs when the component is removed.
   useEffect(() => {
     return () => {
       Object.values(imageUrls).forEach(URL.revokeObjectURL)
     }
   }, [])
 
-  // Record annotation changes. Status is derived from whether annotations exist.
   const record = (next: Annotation[]) => {
     if (!canEdit) return
 
@@ -801,7 +791,6 @@ const data: Workspace = await request(workspaceEndpoint)
     setSelected(null)
   }
 
-  // Undo. Keep the image's two-state status synchronized with the restored data.
   const undo = () => {
     if (!canEdit || !history.length) return
 
@@ -826,7 +815,6 @@ const data: Workspace = await request(workspaceEndpoint)
     setSelected(null)
   }
 
-  // Redo. Keep the image's two-state status synchronized with the restored data.
   const redo = () => {
     if (!canEdit || !future.length) return
 
@@ -869,7 +857,6 @@ const data: Workspace = await request(workspaceEndpoint)
     }
   }
 
-  // Start drawing.
   const startDrawing = (
     event: React.PointerEvent<SVGSVGElement>,
   ) => {
@@ -894,7 +881,6 @@ const data: Workspace = await request(workspaceEndpoint)
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
-  // Update drawing.
   const moveDrawing = (
     event: React.PointerEvent<SVGSVGElement>,
   ) => {
@@ -907,7 +893,6 @@ const data: Workspace = await request(workspaceEndpoint)
       const dx = point.x - drag.point.x
       const dy = point.y - drag.point.y
 
-      // A click without moving does not count as an annotation edit.
       if (dx === 0 && dy === 0) return
 
       dirtyImageIdRef.current = activeImage?.drive_file_id ?? null
@@ -937,7 +922,6 @@ const data: Workspace = await request(workspaceEndpoint)
     }
   }
 
-  // Finish drawing.
   const endDrawing = () => {
     if (!canEdit) return
     if (tool === 'select') {
@@ -992,7 +976,6 @@ const data: Workspace = await request(workspaceEndpoint)
     pointerStart.current = null
   }
 
-  // Finish polygon.
   const finishPolygon = () => {
     if (!canEdit || draft.length < 3) return
 
@@ -1009,7 +992,6 @@ const data: Workspace = await request(workspaceEndpoint)
     setDraft([])
   }
 
-  // Select annotation.
   const selectAnnotation = (
     index: number,
     event: React.PointerEvent,
@@ -1028,7 +1010,6 @@ const data: Workspace = await request(workspaceEndpoint)
     }
   }
 
-  // Delete only the selected annotation.
   const deleteSelected = () => {
     if (!canEdit || selected === null) return
 
@@ -1037,11 +1018,9 @@ const data: Workspace = await request(workspaceEndpoint)
     )
   }
 
-  // Save annotations only. Export/download is a separate action.
   const save = async (): Promise<boolean> => {
     if (!canEdit || !activeImage) return false
 
-    // Never save an empty/stale state while a newly opened image is loading.
     if (annotationsLoadedFor !== activeImage.drive_file_id) return false
     if (dirty && dirtyImageIdRef.current !== activeImage.drive_file_id) return false
 
@@ -1103,8 +1082,6 @@ const data: Workspace = await request(workspaceEndpoint)
     }
   }
 
-  // Download opens the export dialog.
-  // It never silently saves when Auto Save is OFF.
   const openDownload = async () => {
     if (!canEdit || busy) return
 
@@ -1130,11 +1107,10 @@ const data: Workspace = await request(workspaceEndpoint)
     setExportOpen(true)
   }
 
-  // Automatically persist edits only when Auto Save is enabled.
   useEffect(() => {
     if (
-  !canEdit ||
-  !autoSaveEnabled ||
+      !canEdit ||
+      !autoSaveEnabled ||
       !dirty ||
       !activeImage ||
       annotationsLoadedFor !== activeImage.drive_file_id ||
@@ -1161,7 +1137,6 @@ const data: Workspace = await request(workspaceEndpoint)
     canEdit,
   ])
 
-  // Navigate between images.
   const goTo = async (index: number) => {
     if (
       index < 0 ||
@@ -1193,9 +1168,12 @@ const data: Workspace = await request(workspaceEndpoint)
 
     setActiveIndex(index)
     setZoom(1)
+    if (canvasAreaRef.current) {
+      canvasAreaRef.current.scrollLeft = 0
+      canvasAreaRef.current.scrollTop = 0
+    }
   }
 
-  // Return to workspace.
   const handleBack = async () => {
     if (!onBack) return
 
@@ -1214,7 +1192,6 @@ const data: Workspace = await request(workspaceEndpoint)
     onBack()
   }
 
-  // Generate YOLO label preview.
   const labelPreview = useMemo(() => {
     if (!activeSize) return ''
 
@@ -1251,7 +1228,6 @@ const data: Workspace = await request(workspaceEndpoint)
       .join('\n')
   }, [visibleAnnotations, classes, activeSize])
 
-  // Keyboard shortcuts.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (!canEdit) return
@@ -1324,7 +1300,6 @@ const data: Workspace = await request(workspaceEndpoint)
     }
   })
 
-  // Export dataset.
   const exportDataset = async () => {
     if (!canEdit || isAdminReviewMode) return
     if (
@@ -1392,7 +1367,6 @@ const data: Workspace = await request(workspaceEndpoint)
     }
   }
 
-  // Render annotation shapes.
   const renderShape = (
     annotation: Annotation,
     index: number,
@@ -1675,8 +1649,9 @@ const data: Workspace = await request(workspaceEndpoint)
 
               <button
                 onClick={() =>
-                  setZoom(z => Math.min(8, z * 1.2))
+                  setZoom(z => Math.min(8, Number((z * 1.25).toFixed(2))))
                 }
+                title="Zoom in (+)"
               >
                 ＋
               </button>
@@ -1685,13 +1660,23 @@ const data: Workspace = await request(workspaceEndpoint)
 
               <button
                 onClick={() =>
-                  setZoom(z => Math.max(0.25, z / 1.2))
+                  setZoom(z => Math.max(0.25, Number((z / 1.25).toFixed(2))))
                 }
+                title="Zoom out (-)"
               >
                 −
               </button>
 
-              <button onClick={() => setZoom(1)}>
+              <button
+                onClick={() => {
+                  setZoom(1)
+                  if (canvasAreaRef.current) {
+                    canvasAreaRef.current.scrollLeft = 0
+                    canvasAreaRef.current.scrollTop = 0
+                  }
+                }}
+                title="Fit full image to canvas"
+              >
                 Fit
               </button>
             </div>
@@ -1706,36 +1691,55 @@ const data: Workspace = await request(workspaceEndpoint)
 
                 setZoom(z =>
                   Math.max(
-                    0.1,
+                    0.25,
                     Math.min(
                       8,
-                      z *
-                        (event.deltaY < 0
-                          ? 1.12
-                          : 1 / 1.12),
+                      Number((z * (event.deltaY < 0 ? 1.15 : 1 / 1.15)).toFixed(2)),
                     ),
                   ),
                 )
               }
             }}
           >
-            {activeImage && activeUrl && activeSize ? (
+            {activeImage && activeUrl ? (
               <div
                 className="ann-canvas-wrap"
                 style={{
-                  width: Math.max(
-                    1,
-                    Math.round(canvasWidth * zoom),
-                  ),
-                  height: Math.max(
-                    1,
-                    Math.round(canvasHeight * zoom),
-                  ),
+                  width: canvasWidth > 0
+                    ? Math.max(1, Math.round(canvasWidth * zoom))
+                    : 'auto',
+                  height: canvasHeight > 0
+                    ? Math.max(1, Math.round(canvasHeight * zoom))
+                    : 'auto',
+                  maxWidth: canvasWidth > 0 ? undefined : '100%',
+                  maxHeight: canvasHeight > 0 ? undefined : '100%',
                 }}
               >
                 <img
                   src={activeUrl}
                   alt={activeImage.filename}
+                  onLoad={event => {
+                    const img = event.currentTarget
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                      setNaturalSizes(old => {
+                        const prev = old[activeImage.drive_file_id]
+                        if (
+                          prev &&
+                          prev.w === img.naturalWidth &&
+                          prev.h === img.naturalHeight
+                        ) {
+                          return old
+                        }
+                        return {
+                          ...old,
+                          [activeImage.drive_file_id]: {
+                            w: img.naturalWidth,
+                            h: img.naturalHeight,
+                          },
+                        }
+                      })
+                    }
+                  }}
                 />
 
                 <svg
@@ -1827,7 +1831,6 @@ const data: Workspace = await request(workspaceEndpoint)
 
                 {effectiveStatus === 'annotated' ? 'Annotated' : 'Unannotated'}
               </span>
-
             </div>
           </section>
 
@@ -1898,12 +1901,12 @@ const data: Workspace = await request(workspaceEndpoint)
                   c => c.class_id === annotation.class_id,
                 )?.class_name || 'Unknown'}
                 {annotation.source === 'ai' && (
-                <span className="ai-prediction-badge">
-                  AI · {
-                    ((annotation.confidence || 0) * 100).toFixed(1)
-                  }%
-                </span>
-              )}
+                  <span className="ai-prediction-badge">
+                    AI · {
+                      ((annotation.confidence || 0) * 100).toFixed(1)
+                    }%
+                  </span>
+                )}
                 <small>{annotation.shape_type}</small>
               </button>
             ))}
@@ -1960,7 +1963,6 @@ const data: Workspace = await request(workspaceEndpoint)
               </button>
             </div>
 
-            {/* Saved backend image counts */}
             <div className="ann-export-stats">
               <div>
                 <b>{images.length}</b>
@@ -1976,7 +1978,6 @@ const data: Workspace = await request(workspaceEndpoint)
                 <b>{counts.unannotated}</b>
                 <span>Unannotated</span>
               </div>
-
             </div>
 
             <label className="ann-export-label">
@@ -2105,7 +2106,6 @@ const data: Workspace = await request(workspaceEndpoint)
           <b className="red-text">
             {counts.unannotated} Unannotated
           </b>
-
 
           <span>
             {annotations.length} objects in current image
