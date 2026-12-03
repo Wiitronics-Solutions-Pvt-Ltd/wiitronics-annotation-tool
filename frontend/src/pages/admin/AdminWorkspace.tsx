@@ -8,11 +8,17 @@ import {
   Trash2,
   X,
   Check,
+  Plus,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  User,
 } from 'lucide-react'
 import './Admin.css'
 import AdminProjectPage from './AdminProjectPage'
-
-const API_BASE = 'http://localhost:8000'
+import { formatApiErrorMessage } from '../../utils/apiError'
+import { API_BASE } from '../../config/api'
 
 interface AdminUser {
   user_id: number
@@ -68,6 +74,17 @@ export default function AdminWorkspace({
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<AdminUser | null>(null)
   const [showAdminProjects, setShowAdminProjects] = useState(false)
 
+  // Create User Modal State
+  const [showCreateModal, setShowCreateModal] = useState(false)
+  const [createUsername, setCreateUsername] = useState('')
+  const [createEmail, setCreateEmail] = useState('')
+  const [createPassword, setCreatePassword] = useState('')
+  const [createConfirmPassword, setCreateConfirmPassword] = useState('')
+  const [createShowPassword, setCreateShowPassword] = useState(false)
+  const [createSubmitting, setCreateSubmitting] = useState(false)
+  const [createError, setCreateError] = useState('')
+  const [createSuccess, setCreateSuccess] = useState('')
+
   const loadDashboard = useCallback(async () => {
     try {
       const [usersResponse, statsResponse] = await Promise.all([
@@ -94,9 +111,7 @@ export default function AdminWorkspace({
       setStats(statsResult)
       setError('')
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to load dashboard.',
-      )
+      setError(formatApiErrorMessage(err, 'Unable to load dashboard.'))
     } finally {
       setLoading(false)
     }
@@ -105,29 +120,22 @@ export default function AdminWorkspace({
   useEffect(() => {
     void loadDashboard()
 
-    const intervalId = window.setInterval(() => {
+    const interval = window.setInterval(() => {
       void loadDashboard()
-    }, 10_000)
+    }, 10000)
 
-    return () => window.clearInterval(intervalId)
+    return () => {
+      window.clearInterval(interval)
+    }
   }, [loadDashboard])
 
-  const filteredUsers = users.filter((user) => {
-    const query = search.trim().toLowerCase()
-    return (
-      user.username.toLowerCase().includes(query) ||
-      user.email.toLowerCase().includes(query)
-    )
-  })
-
-  async function handleLogout() {
+  async function handleLogoutClick() {
     setLogoutError('')
+
     try {
       await onLogout()
     } catch (err) {
-      setLogoutError(
-        err instanceof Error ? err.message : 'Unable to log out.',
-      )
+      setLogoutError(formatApiErrorMessage(err, 'Could not log out.'))
     }
   }
 
@@ -136,66 +144,132 @@ export default function AdminWorkspace({
     setDeletingUserId(user.user_id)
 
     try {
-      // This route must be implemented and admin-protected in the backend.
-      const response = await fetch(
-        `${API_BASE}/admin/users/${user.user_id}`,
-        {
-          method: 'DELETE',
-          credentials: 'include',
-        },
-      )
-      const result = await response.json().catch(() => ({}))
+      const response = await fetch(`${API_BASE}/admin/users/${user.user_id}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      })
 
-      if (!response.ok) {
-        throw new Error(
-          result.detail ||
-            (response.status === 405
-              ? 'The backend does not allow DELETE /admin/users/{user_id} yet.'
-              : 'Unable to delete this user.'),
-        )
+      if (response.status === 401) {
+        throw new Error('Your admin session has expired. Please sign in again.')
       }
 
-      setUsers((current) =>
-        current.filter((item) => item.user_id !== user.user_id),
-      )
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}))
+        throw new Error(result.detail || 'Could not delete user account.')
+      }
+
       setConfirmDeleteUser(null)
       await loadDashboard()
     } catch (err) {
-      setDeleteError(
-        err instanceof Error ? err.message : 'Unable to delete this user.',
-      )
+      setDeleteError(formatApiErrorMessage(err, 'Could not delete user account.'))
     } finally {
       setDeletingUserId(null)
     }
   }
 
+  // Handle Admin User Creation
+  async function handleCreateUser(e: React.FormEvent) {
+    e.preventDefault()
+    setCreateError('')
+    setCreateSuccess('')
+
+    if (!createUsername.trim() || !createEmail.trim() || !createPassword) {
+      setCreateError('All fields are required.')
+      return
+    }
+
+    if (createPassword.length < 8) {
+      setCreateError('Password must be at least 8 characters long.')
+      return
+    }
+
+    if (createPassword !== createConfirmPassword) {
+      setCreateError('Passwords do not match.')
+      return
+    }
+
+    setCreateSubmitting(true)
+
+    try {
+      const res = await fetch(`${API_BASE}/admin/users`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          username: createUsername.trim(),
+          email: createEmail.trim().toLowerCase(),
+          password: createPassword,
+        }),
+      })
+
+      const data = await res.json().catch(() => ({}))
+
+      if (!res.ok) {
+        throw new Error(data.detail || 'Could not create user account.')
+      }
+
+      setCreateSuccess(`Account for “${createUsername.trim()}” created successfully!`)
+      setShowCreateModal(false)
+      setCreateUsername('')
+      setCreateEmail('')
+      setCreatePassword('')
+      setCreateConfirmPassword('')
+      await loadDashboard()
+    } catch (err) {
+      setCreateError(formatApiErrorMessage(err, 'Failed to create user account.'))
+    } finally {
+      setCreateSubmitting(false)
+    }
+  }
+
+  const filteredUsers = users.filter((user) => {
+    const term = search.trim().toLowerCase()
+    if (!term) return true
+
+    return (
+      user.username.toLowerCase().includes(term) ||
+      user.email.toLowerCase().includes(term)
+    )
+  })
+
   if (showAdminProjects) {
     return (
-      <AdminProjectPage onBack={() => setShowAdminProjects(false)} />
+      <AdminProjectPage
+        onBack={() => setShowAdminProjects(false)}
+      />
     )
   }
 
   return (
     <main className="admin-workspace-page">
       <header className="admin-topbar">
-        <div className="admin-topbar-brand">
-          <ShieldCheck size={30} />
+        <div className="admin-brand">
+          <span className="admin-symbol">
+            <ShieldCheck size={20} />
+          </span>
           <div>
-            WIITRONICS
-            <small>ADMINISTRATION PORTAL</small>
+            <strong>WIITRONICS</strong>
+            <span>ADMINISTRATION PORTAL</span>
           </div>
         </div>
 
         <div className="admin-topbar-actions">
-          <span>{adminUsername}</span>
+          <span className="admin-identity" title={adminEmail}>{adminUsername}</span>
+
           <button
             type="button"
+            className="admin-icon-button"
             onClick={() => void loadDashboard()}
-            title="Refresh data"
+            title="Refresh dashboard"
           >
-            <RefreshCw size={16} />
+            <RefreshCw size={18} />
           </button>
-          <button type="button" onClick={() => void handleLogout()}>
+
+          <button
+            type="button"
+            className="admin-logout-button"
+            onClick={() => void handleLogoutClick()}
+          >
             <LogOut size={16} /> Logout
           </button>
         </div>
@@ -207,21 +281,35 @@ export default function AdminWorkspace({
             <h1>Admin dashboard</h1>
             <p>Monitor registered users and current session activity.</p>
           </div>
-          <div className="admin-page-heading-actions">
+
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
             <button
               type="button"
-              className="primary-button"
-              style={{ backgroundColor: "#17365d", color: "#ffffff", border: "1px solid #17365d" }}
+              className="admin-manage-projects-btn"
               onClick={() => setShowAdminProjects(true)}
             >
               Manage Admin Projects
             </button>
-            <span className="admin-status active">
-              <span className="admin-status-dot" />
-              Auto-refresh every 10 seconds
+
+            <span className="admin-pill">
+              <span className="admin-status-dot" /> Auto-refresh every 10 seconds
             </span>
           </div>
         </div>
+
+        {createSuccess && (
+          <div className="admin-success-banner" role="status">
+            <span>✓ {createSuccess}</span>
+            <button
+              type="button"
+              onClick={() => setCreateSuccess('')}
+              className="admin-banner-close"
+              title="Dismiss"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         <div className="admin-stats-grid">
           <article className="admin-stat-card">
@@ -245,7 +333,22 @@ export default function AdminWorkspace({
 
         <section className="admin-user-panel">
           <div className="admin-user-panel-header">
-            <h2>Registered users</h2>
+            <div className="admin-user-panel-title-wrap">
+              <h2>Registered users</h2>
+              <button
+                type="button"
+                className="admin-add-user-btn"
+                onClick={() => {
+                  setShowCreateModal(true)
+                  setCreateError('')
+                }}
+                title="Create a new user account"
+              >
+                <Plus size={16} />
+                <span>Create Account</span>
+              </button>
+            </div>
+
             <input
               className="admin-search"
               type="search"
@@ -390,6 +493,129 @@ export default function AdminWorkspace({
           )}
         </section>
       </section>
+
+      {/* CREATE USER MODAL */}
+      {showCreateModal && (
+        <div
+          className="admin-modal-overlay"
+          onClick={() => !createSubmitting && setShowCreateModal(false)}
+        >
+          <div
+            className="admin-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-title"
+          >
+            <div className="admin-modal-header">
+              <div>
+                <h3 id="modal-title">Create User Account</h3>
+                <p>Register a new annotator account in the workspace database.</p>
+              </div>
+              <button
+                type="button"
+                className="admin-modal-close"
+                onClick={() => !createSubmitting && setShowCreateModal(false)}
+                disabled={createSubmitting}
+                aria-label="Close dialog"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <form className="admin-modal-form" onSubmit={handleCreateUser}>
+              <div className="admin-modal-field">
+                <label htmlFor="modal-username">Username</label>
+                <div className="admin-modal-input-wrap">
+                  <User size={16} />
+                  <input
+                    id="modal-username"
+                    type="text"
+                    placeholder="e.g. alex_kumar"
+                    value={createUsername}
+                    onChange={(e) => setCreateUsername(e.target.value)}
+                    required
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              <div className="admin-modal-field">
+                <label htmlFor="modal-email">Email address</label>
+                <div className="admin-modal-input-wrap">
+                  <Mail size={16} />
+                  <input
+                    id="modal-email"
+                    type="email"
+                    placeholder="alex@company.com"
+                    value={createEmail}
+                    onChange={(e) => setCreateEmail(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="admin-modal-field">
+                <label htmlFor="modal-password">Password</label>
+                <div className="admin-modal-input-wrap">
+                  <Lock size={16} />
+                  <input
+                    id="modal-password"
+                    type={createShowPassword ? 'text' : 'password'}
+                    placeholder="At least 8 characters"
+                    value={createPassword}
+                    onChange={(e) => setCreatePassword(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="admin-password-toggle"
+                    onClick={() => setCreateShowPassword((v) => !v)}
+                    aria-label={createShowPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {createShowPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="admin-modal-field">
+                <label htmlFor="modal-confirm-password">Confirm password</label>
+                <div className="admin-modal-input-wrap">
+                  <Lock size={16} />
+                  <input
+                    id="modal-confirm-password"
+                    type={createShowPassword ? 'text' : 'password'}
+                    placeholder="Re-enter password"
+                    value={createConfirmPassword}
+                    onChange={(e) => setCreateConfirmPassword(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              {createError && <p className="admin-modal-error">{createError}</p>}
+
+              <div className="admin-modal-actions">
+                <button
+                  type="button"
+                  className="admin-modal-cancel"
+                  onClick={() => setShowCreateModal(false)}
+                  disabled={createSubmitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="admin-modal-submit"
+                  disabled={createSubmitting}
+                >
+                  {createSubmitting ? 'Creating Account...' : 'Create Account'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

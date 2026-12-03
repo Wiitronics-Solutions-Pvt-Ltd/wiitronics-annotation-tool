@@ -10,27 +10,23 @@ import {
   UploadCloud,
   ArrowRight,
   Image as ImageIcon,
+  Plus,
 } from 'lucide-react'
+import { formatApiErrorMessage, handleApiResponse } from '../../utils/apiError'
 import './ProjectUpload.css'
-
-const API_BASE = 'http://localhost:8000'
+import { API_BASE } from '../../config/api'
 
 type ProjectType =
   | 'object_detection'
   | 'classification'
   | 'segmentation'
+  | string
 
 type UploadType =
   | 'zip'
   | 'folder'
   | 'single_file'
   | 'multiple_files'
-
-type AnnotationClass =
-  | 'plates'
-  | 'characters'
-  | 'gloves'
-  | 'helmet'
 
 interface CreatedProject {
   project_id: number
@@ -45,18 +41,69 @@ interface ProjectsPageProps {
   onOpenProject: (projectId: number) => void
   apiEndpoint?: string
   showOpenProjectButton?: boolean
+  onProjectCreated?: (project: CreatedProject) => void
 }
 
 export default function ProjectsPage({
   onOpenProject,
   apiEndpoint = '/projects/',
   showOpenProjectButton = true,
+  onProjectCreated,
 }: ProjectsPageProps) {
   const [projectName, setProjectName] = useState('')
+  const [projectTypeList, setProjectTypeList] = useState<string[]>([
+    'object_detection',
+    'classification',
+    'segmentation',
+  ])
   const [projectType, setProjectType] =
     useState<ProjectType>('object_detection')
-  const [className, setClassName] =
-    useState<AnnotationClass>('plates')
+  const [showAddType, setShowAddType] = useState(false)
+  const [newTypeName, setNewTypeName] = useState('')
+  const [classList, setClassList] = useState<string[]>([
+    'plates',
+    'characters',
+    'gloves',
+    'helmet',
+  ])
+  const [className, setClassName] = useState<string>('plates')
+  const [showAddClass, setShowAddClass] = useState(false)
+  const [newClassName, setNewClassName] = useState('')
+
+  const [classIndices, setClassIndices] = useState<Array<{
+    class_id: number
+    class_name: string
+    class_index: number
+  }>>([
+    { class_id: 0, class_name: 'plates', class_index: 0 },
+  ])
+  const [showAddClassIndex, setShowAddClassIndex] = useState(false)
+  const [newIndexClassName, setNewIndexClassName] = useState('')
+
+  function handleAddClassIndex() {
+    const clean = newIndexClassName.trim().toLowerCase().replace(/\s+/g, '_')
+    if (!clean) return
+    setClassIndices(prev => {
+      const nextIdx = prev.length
+      return [...prev, { class_id: nextIdx, class_name: clean, class_index: nextIdx }]
+    })
+    setShowAddClassIndex(false)
+    setNewIndexClassName('')
+  }
+
+  function handleRemoveClassIndex(removeIdx: number) {
+    setClassIndices(prev => {
+      const filtered = prev.filter((_, idx) => idx !== removeIdx)
+      if (filtered.length === 0) {
+        return [{ class_id: 0, class_name: className, class_index: 0 }]
+      }
+      return filtered.map((item, idx) => ({
+        ...item,
+        class_id: idx,
+        class_index: idx,
+      }))
+    })
+  }
   const [uploadType, setUploadType] =
     useState<UploadType>('multiple_files')
   const [files, setFiles] = useState<File[]>([])
@@ -145,6 +192,7 @@ export default function ProjectsPage({
       body.append('project_type', projectType)
       body.append('class_name', className)
       body.append('upload_type', uploadType)
+      body.append('project_classes', JSON.stringify(classIndices))
 
       // No dataset_name is sent. The backend derives it from
       // the project name.
@@ -165,29 +213,24 @@ export default function ProjectsPage({
         body,
       })
 
-      const result = await response.json().catch(() => ({}))
-
-      if (!response.ok) {
-        const detail =
-          typeof result.detail === 'string'
-            ? result.detail
-            : 'Project creation or upload failed.'
-
-        throw new Error(detail)
-      }
-
-      const project = result as CreatedProject
+      const project = await handleApiResponse<CreatedProject>(
+        response,
+        'Project creation or upload failed.'
+      )
 
       setCreated(project)
       setSuccess(
         'Project created and dataset uploaded successfully.',
       )
+
+      if (onProjectCreated) {
+        // Automatically transition back to projects list after brief delay or immediately
+        setTimeout(() => {
+          onProjectCreated(project)
+        }, 500)
+      }
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Project upload failed. Check the backend terminal.',
-      )
+      setError(formatApiErrorMessage(err, 'Project upload failed.'))
     } finally {
       setBusy(false)
     }
@@ -227,25 +270,96 @@ export default function ProjectsPage({
             required
           />
 
-          <label htmlFor="project-type">Project type</label>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <label htmlFor="project-type" style={{ margin: 0 }}>Project type</label>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddType(v => !v)
+                setNewTypeName('')
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '4px 9px',
+                fontSize: 12,
+                fontWeight: 600,
+                color: '#4f46e5',
+                background: '#eef2ff',
+                border: '1px solid #c7d2fe',
+                borderRadius: 6,
+                cursor: 'pointer',
+              }}
+              title="Add a new custom project type"
+            >
+              <Plus size={14} /> Add type
+            </button>
+          </div>
+
+          {showAddType && (
+            <div style={{ display: 'flex', gap: 6, marginBottom: 12, background: '#f8fafc', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1' }}>
+              <input
+                type="text"
+                placeholder="e.g. pose_estimation, ocr"
+                value={newTypeName}
+                onChange={e => setNewTypeName(e.target.value)}
+                style={{ flex: 1, padding: '7px 10px', fontSize: 13, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#1e293b' }}
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    const clean = newTypeName.trim().toLowerCase().replace(/\s+/g, '_')
+                    if (!clean) return
+                    if (!projectTypeList.includes(clean)) {
+                      setProjectTypeList(prev => [...prev, clean])
+                    }
+                    setProjectType(clean)
+                    setShowAddType(false)
+                    setNewTypeName('')
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = newTypeName.trim().toLowerCase().replace(/\s+/g, '_')
+                  if (!clean) return
+                  if (!projectTypeList.includes(clean)) {
+                    setProjectTypeList(prev => [...prev, clean])
+                  }
+                  setProjectType(clean)
+                  setShowAddType(false)
+                  setNewTypeName('')
+                }}
+                style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: '#4f46e5', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowAddType(false); setNewTypeName(''); }}
+                style={{ padding: '7px 10px', fontSize: 12, color: '#64748b', background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: 6, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           <select
             id="project-type"
             value={projectType}
             onChange={(event) =>
               setProjectType(
-                event.target.value as ProjectType,
+                event.target.value,
               )
             }
           >
-            <option value="object_detection">
-              Object detection
-            </option>
-            <option value="classification">
-              Image classification
-            </option>
-            <option value="segmentation">
-              Image segmentation
-            </option>
+            {projectTypeList.map(item => (
+              <option key={item} value={item}>
+                {item.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase())}
+              </option>
+            ))}
           </select>
         </section>
 
@@ -254,23 +368,236 @@ export default function ProjectsPage({
             <ImageIcon size={20} /> Annotation details
           </h2>
 
-          <label htmlFor="annotation-class">
-            Annotation class
-          </label>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <label htmlFor="annotation-class" style={{ margin: 0 }}>
+              Annotation class
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddClass(v => !v)
+                setNewClassName('')
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '4px 9px',
+                fontSize: 12,
+                fontWeight: 600,
+                color: '#4f46e5',
+                background: '#eef2ff',
+                border: '1px solid #c7d2fe',
+                borderRadius: 6,
+                cursor: 'pointer',
+              }}
+              title="Add a new custom annotation class"
+            >
+              <Plus size={14} /> Add class
+            </button>
+          </div>
+
+          {showAddClass && (
+            <div style={{ display: 'flex', gap: 6, marginBottom: 12, background: '#f8fafc', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1' }}>
+              <input
+                type="text"
+                placeholder="e.g. vehicle, number_plate"
+                value={newClassName}
+                onChange={e => setNewClassName(e.target.value)}
+                style={{ flex: 1, padding: '7px 10px', fontSize: 13, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#1e293b' }}
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    const clean = newClassName.trim().toLowerCase().replace(/\s+/g, '_')
+                    if (!clean) return
+                    if (!classList.includes(clean)) {
+                      setClassList(prev => [...prev, clean])
+                    }
+                    setClassName(clean)
+                    setShowAddClass(false)
+                    setNewClassName('')
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = newClassName.trim().toLowerCase().replace(/\s+/g, '_')
+                  if (!clean) return
+                  if (!classList.includes(clean)) {
+                    setClassList(prev => [...prev, clean])
+                  }
+                  setClassName(clean)
+                  setShowAddClass(false)
+                  setNewClassName('')
+                }}
+                style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: '#4f46e5', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowAddClass(false); setNewClassName(''); }}
+                style={{ padding: '7px 10px', fontSize: 12, color: '#64748b', background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: 6, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           <select
             id="annotation-class"
             value={className}
-            onChange={(event) =>
-              setClassName(
-                event.target.value as AnnotationClass,
-              )
-            }
+            onChange={(event) => {
+              const val = event.target.value
+              setClassName(val)
+              setClassIndices(prev => {
+                if (prev.length === 1 && (prev[0].class_name === className || prev[0].class_name === 'plates')) {
+                  return [{ class_id: 0, class_name: val, class_index: 0 }]
+                }
+                return prev
+              })
+            }}
           >
-            <option value="plates">Plates</option>
-            <option value="characters">Characters</option>
-            <option value="gloves">Gloves</option>
-            <option value="helmet">Helmet</option>
+            {classList.map(item => (
+              <option key={item} value={item}>
+                {item.charAt(0).toUpperCase() + item.slice(1).replace(/_/g, ' ')}
+              </option>
+            ))}
           </select>
+
+          {/* Project Classes / Indices for Annotations */}
+          <div style={{ marginTop: 22, paddingTop: 16, borderTop: '1px dashed #cbd5e1' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+              <div>
+                <label style={{ margin: 0, fontWeight: 700, fontSize: 13.5, color: '#1e293b' }}>
+                  Project classes (class index & label)
+                </label>
+                <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+                  Assigns class IDs (0, 1, 2...)
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddClassIndex(v => !v)
+                  setNewIndexClassName('')
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '4px 10px',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: '#4f46e5',
+                  background: '#eef2ff',
+                  border: '1px solid #c7d2fe',
+                  borderRadius: 6,
+                  cursor: 'pointer',
+                }}
+                title="Add a new class index"
+              >
+                <Plus size={14} /> Add class index
+              </button>
+            </div>
+
+            {showAddClassIndex && (
+              <div style={{ display: 'flex', gap: 6, marginBottom: 12, background: '#f8fafc', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1' }}>
+                <span style={{ display: 'flex', alignItems: 'center', padding: '0 10px', fontSize: 12, fontWeight: 700, color: '#4f46e5', background: '#e0e7ff', borderRadius: 6 }}>
+                  Index {classIndices.length}
+                </span>
+                <input
+                  type="text"
+                  placeholder="e.g. characters, others, IND"
+                  value={newIndexClassName}
+                  onChange={e => setNewIndexClassName(e.target.value)}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 13, borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', color: '#1e293b' }}
+                  autoFocus
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      handleAddClassIndex()
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handleAddClassIndex}
+                  style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: '#4f46e5', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowAddClassIndex(false); setNewIndexClassName(''); }}
+                  style={{ padding: '7px 10px', fontSize: 12, color: '#64748b', background: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: 6, cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 8 }}>
+              {classIndices.map((item, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 26,
+                        height: 26,
+                        borderRadius: 6,
+                        background: '#e0e7ff',
+                        color: '#4338ca',
+                        fontWeight: 700,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      {item.class_index}
+                    </span>
+                    <span style={{ fontSize: 13.5, fontWeight: 600, color: '#1e293b' }}>
+                      {item.class_name}
+                    </span>
+                  </div>
+
+                  {classIndices.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveClassIndex(idx)}
+                      style={{
+                        padding: '3px 8px',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: '#ef4444',
+                        background: '#fee2e2',
+                        border: 'none',
+                        borderRadius: 4,
+                        cursor: 'pointer',
+                      }}
+                      title="Remove class index"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
         </section>
 
         <section className="project-upload-section">

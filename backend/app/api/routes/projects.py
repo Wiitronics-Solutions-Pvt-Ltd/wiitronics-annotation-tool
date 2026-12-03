@@ -200,12 +200,12 @@ def _get_user_asset_records(user_id: int) -> list[dict]:
                     i.filename,
                     i.sequence_no,
                     p.project_name
-                FROM ADMIN_PROJECT_ASSIGNMENT_TABLE a
-                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE i
+                FROM admin_project_assignment_table a
+                INNER JOIN admin_project_image_table i
                     ON i.admin_project_id = a.admin_project_id
                     AND i.sequence_no BETWEEN
                         a.start_sequence AND a.end_sequence
-                INNER JOIN ADMIN_PROJECT_TABLE p
+                INNER JOIN admin_project_table p
                     ON p.admin_project_id = a.admin_project_id
                 WHERE a.user_id = :user_id
                   AND a.status IN ('assigned', 'in_progress')
@@ -391,19 +391,19 @@ def get_assigned_admin_projects(
                 SUM(CASE WHEN aa.status = 'completed'
                     THEN 1 ELSE 0 END) AS completed_count
 
-            FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+            FROM admin_annotation_image_table aa
 
-            JOIN ADMIN_PROJECT_TABLE ap
+            JOIN admin_project_table ap
                 ON ap.admin_project_id = aa.admin_project_id
 
-            JOIN ADMIN_PROJECT_IMAGE_TABLE api
+            JOIN admin_project_image_table api
                 ON api.image_id = aa.image_id
                AND api.admin_project_id = aa.admin_project_id
 
-            LEFT JOIN ADMIN_DATASET_TABLE d
+            LEFT JOIN admin_dataset_table d
                 ON d.admin_dataset_id = (
                     SELECT MAX(d2.admin_dataset_id)
-                    FROM ADMIN_DATASET_TABLE d2
+                    FROM admin_dataset_table d2
                     WHERE d2.admin_project_id = ap.admin_project_id
                 )
 
@@ -455,11 +455,11 @@ def get_assigned_admin_projects(
 def _admin_get_project_and_dataset(connection, project_id: int):
     project = connection.execute(text("""
         SELECT admin_project_id, project_name, storage_path
-        FROM ADMIN_PROJECT_TABLE WHERE admin_project_id = :project_id
+        FROM admin_project_table WHERE admin_project_id = :project_id
     """), {"project_id": project_id}).mappings().first()
     dataset = connection.execute(text("""
         SELECT admin_dataset_id, file_count, storage_bytes, storage_path
-        FROM ADMIN_DATASET_TABLE
+        FROM admin_dataset_table
         WHERE admin_project_id = :project_id
         ORDER BY admin_dataset_id DESC LIMIT 1
     """), {"project_id": project_id}).mappings().first()

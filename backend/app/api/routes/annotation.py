@@ -315,12 +315,12 @@ def get_assigned_annotation_workspace(
         project = connection.execute(
             text("""
                 SELECT ap.admin_project_id, ap.project_name,
-                       ap.project_type, ap.class_type
-                FROM ADMIN_PROJECT_TABLE ap
+                       ap.project_type, ap.class_type, ap.project_classes
+                FROM admin_project_table ap
                 WHERE ap.admin_project_id = :project_id
                   AND EXISTS (
                       SELECT 1
-                      FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                      FROM admin_annotation_image_table aa
                       WHERE aa.admin_project_id = ap.admin_project_id
                         AND aa.user_id = :user_id
                   )
@@ -343,8 +343,8 @@ def get_assigned_annotation_workspace(
             pi.drive_file_id,
             pi.filename,
             pi.sequence_no
-        FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
-        INNER JOIN ADMIN_PROJECT_IMAGE_TABLE pi
+        FROM admin_annotation_image_table aa
+        INNER JOIN admin_project_image_table pi
             ON pi.image_id = aa.image_id
            AND pi.admin_project_id = aa.admin_project_id
         WHERE aa.admin_project_id = :project_id
@@ -360,15 +360,35 @@ def get_assigned_annotation_workspace(
         annotation_count = connection.execute(
             text("""
                 SELECT COUNT(*)
-                FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                FROM admin_image_annotation_table
                 WHERE admin_project_id = :project_id
                   AND user_id = :user_id
             """),
             {"project_id": project_id, "user_id": user_id},
         ).scalar_one()
 
-    class_name = (project["class_type"] or "").strip() or "Object"
-    classes = [{"class_id": 0, "class_name": class_name, "class_index": 0}]
+    classes = []
+    if project.get("project_classes"):
+        try:
+            raw_classes = project["project_classes"]
+            if isinstance(raw_classes, str):
+                raw_classes = json.loads(raw_classes)
+            if isinstance(raw_classes, list) and raw_classes:
+                classes = [
+                    {
+                        "class_id": int(c.get("class_id", c.get("class_index", i))),
+                        "class_name": str(c.get("class_name", "")),
+                        "class_index": int(c.get("class_index", i)),
+                    }
+                    for i, c in enumerate(raw_classes)
+                    if c.get("class_name")
+                ]
+        except Exception:
+            pass
+
+    if not classes:
+        class_name = (project["class_type"] or "").strip() or "plates"
+        classes = [{"class_id": 0, "class_name": class_name, "class_index": 0}]
 
     images = [dict(row) for row in image_rows]
     return {
@@ -401,8 +421,8 @@ def get_assigned_annotation_image(
         assigned = connection.execute(
             text("""
                 SELECT aa.admin_annotation_image_id
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
-                JOIN ADMIN_PROJECT_IMAGE_TABLE api
+                FROM admin_annotation_image_table aa
+                JOIN admin_project_image_table api
                   ON api.image_id = aa.image_id
                  AND api.admin_project_id = aa.admin_project_id
                 WHERE aa.admin_project_id = :project_id
@@ -447,8 +467,8 @@ def get_assigned_image_annotations(
         assigned = connection.execute(
             text("""
                 SELECT aa.admin_annotation_image_id, aa.image_id
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
-                JOIN ADMIN_PROJECT_IMAGE_TABLE api
+                FROM admin_annotation_image_table aa
+                JOIN admin_project_image_table api
                   ON api.image_id = aa.image_id
                  AND api.admin_project_id = aa.admin_project_id
                 WHERE aa.admin_project_id = :project_id
@@ -473,7 +493,7 @@ def get_assigned_image_annotations(
                     class_id,
                     shape_type,
                     coordinates
-                FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                FROM admin_image_annotation_table
                 WHERE admin_annotation_image_id = :assignment_id
                   AND admin_project_id = :project_id
                   AND image_id = :image_id
@@ -492,7 +512,7 @@ def get_assigned_image_annotations(
         "annotations": [
             {
                 **dict(row),
-                "class_id": 0,
+                "class_id": int(row["class_id"]) if row.get("class_id") is not None else 0,
                 "coordinates": (
                     json.loads(row["coordinates"])
                     if isinstance(row["coordinates"], str)
@@ -524,12 +544,13 @@ def save_assigned_image_annotations(
                     aa.admin_annotation_image_id,
                     aa.image_id,
                     api.filename,
-                    ap.storage_path
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
-                JOIN ADMIN_PROJECT_IMAGE_TABLE api
+                    ap.storage_path,
+                    ap.project_classes
+                FROM admin_annotation_image_table aa
+                JOIN admin_project_image_table api
                   ON api.image_id = aa.image_id
                  AND api.admin_project_id = aa.admin_project_id
-                JOIN ADMIN_PROJECT_TABLE ap
+                JOIN admin_project_table ap
                   ON ap.admin_project_id = aa.admin_project_id
                 WHERE aa.admin_project_id = :project_id
                   AND aa.user_id = :user_id
@@ -548,17 +569,12 @@ def save_assigned_image_annotations(
             raise HTTPException(status_code=404, detail="Assigned image not found.")
 
         for annotation in payload.annotations:
-            if annotation.class_id != 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail="This admin project currently supports its configured project class only.",
-                )
             if annotation.shape_type not in VALID_SHAPES:
                 raise HTTPException(status_code=400, detail="Invalid annotation shape.")
 
         connection.execute(
             text("""
-                DELETE FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                DELETE FROM admin_image_annotation_table
                 WHERE admin_annotation_image_id = :assignment_id
                   AND admin_project_id = :project_id
                   AND image_id = :image_id
@@ -576,7 +592,7 @@ def save_assigned_image_annotations(
             coordinates = [point.model_dump() for point in annotation.coordinates]
             connection.execute(
                 text("""
-                    INSERT INTO ADMIN_IMAGE_ANNOTATION_TABLE (
+                    INSERT INTO admin_image_annotation_table (
                         admin_annotation_image_id,
                         admin_project_id,
                         image_id,
@@ -590,7 +606,7 @@ def save_assigned_image_annotations(
                         :project_id,
                         :image_id,
                         :user_id,
-                        NULL,
+                        :class_id,
                         :shape_type,
                         :coordinates
                     )
@@ -600,6 +616,7 @@ def save_assigned_image_annotations(
                     "project_id": project_id,
                     "image_id": assigned["image_id"],
                     "user_id": user_id,
+                    "class_id": int(annotation.class_id),
                     "shape_type": annotation.shape_type,
                     "coordinates": json.dumps(coordinates),
                 },
@@ -609,7 +626,7 @@ def save_assigned_image_annotations(
         next_status = "in_progress" if count else "pending"
         connection.execute(
     text("""
-        UPDATE ADMIN_ANNOTATION_IMAGE_TABLE
+        UPDATE admin_annotation_image_table
         SET annotation_count = :annotation_count,
             status = CASE
                 WHEN :annotation_count > 0 THEN 'completed'
@@ -637,8 +654,8 @@ def save_assigned_image_annotations(
     with engine.connect() as connection:
         all_rows = connection.execute(
             text("""
-                SELECT shape_type, coordinates
-                FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                SELECT shape_type, coordinates, class_id
+                FROM admin_image_annotation_table
                 WHERE admin_project_id = :project_id
                   AND image_id = :image_id
                 ORDER BY admin_annotation_id
@@ -671,13 +688,30 @@ def save_assigned_image_annotations(
         with Image.open(BytesIO(image_bytes)) as source_image:
             image_width, image_height = source_image.size
 
+        # Build classes_by_id mapping for YOLO labels
+        classes_by_id = {}
+        if assigned.get("project_classes"):
+            try:
+                p_classes = json.loads(assigned["project_classes"]) if isinstance(assigned["project_classes"], str) else assigned["project_classes"]
+                for i, c in enumerate(p_classes):
+                    cid = int(c.get("class_id", c.get("class_index", i)))
+                    cidx = int(c.get("class_index", i))
+                    classes_by_id[cid] = cidx
+            except Exception:
+                pass
+        if not classes_by_id:
+            classes_by_id = {0: 0}
+
         combined_annotations = []
         for row in all_rows:
             coords = row["coordinates"]
             if isinstance(coords, str):
                 coords = json.loads(coords)
+            c_id = int(row["class_id"]) if row.get("class_id") is not None else 0
+            if c_id not in classes_by_id:
+                classes_by_id[c_id] = c_id
             combined_annotations.append({
-                "class_id": 0,
+                "class_id": c_id,
                 "shape_type": row["shape_type"],
                 "coordinates": coords,
             })
@@ -686,7 +720,7 @@ def save_assigned_image_annotations(
             combined_annotations,
             image_width,
             image_height,
-            {0: 0},
+            classes_by_id,
         )
 
         folders = get_project_annotation_folders(project_folder_id)
@@ -1361,12 +1395,13 @@ def admin_get_annotation_workspace(
                     p.admin_project_id,
                     p.project_name,
                     p.project_type,
-                    p.class_type
-                FROM ADMIN_PROJECT_TABLE p
+                    p.class_type,
+                    p.project_classes
+                FROM admin_project_table p
                 WHERE p.admin_project_id = :project_id
                   AND EXISTS (
                       SELECT 1
-                      FROM ADMIN_PROJECT_ASSIGNMENT_TABLE a
+                      FROM admin_project_assignment_table a
                       WHERE a.admin_project_id = p.admin_project_id
                         AND a.user_id = :user_id
                   )
@@ -1401,14 +1436,14 @@ def admin_get_annotation_workspace(
 
                     (
                         SELECT COUNT(*)
-                        FROM ADMIN_IMAGE_ANNOTATION_TABLE ia
+                        FROM admin_image_annotation_table ia
                         WHERE ia.admin_annotation_image_id =
                               aa.admin_annotation_image_id
                     ) AS saved_annotations
 
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                FROM admin_annotation_image_table aa
 
-                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE pi
+                INNER JOIN admin_project_image_table pi
                     ON pi.image_id = aa.image_id
                    AND pi.admin_project_id = aa.admin_project_id
 
@@ -1426,9 +1461,9 @@ def admin_get_annotation_workspace(
         annotation_count = connection.execute(
             text("""
                 SELECT COUNT(*)
-                FROM ADMIN_IMAGE_ANNOTATION_TABLE ia
+                FROM admin_image_annotation_table ia
 
-                INNER JOIN ADMIN_ANNOTATION_IMAGE_TABLE aa
+                INNER JOIN admin_annotation_image_table aa
                     ON aa.admin_annotation_image_id =
                        ia.admin_annotation_image_id
 
@@ -1453,16 +1488,35 @@ def admin_get_annotation_workspace(
 
         images.append(item)
 
-    class_name = (
-        (project["class_type"] or "").strip()
-        or "Object"
-    )
+    classes = []
+    if project.get("project_classes"):
+        try:
+            raw_classes = project["project_classes"]
+            if isinstance(raw_classes, str):
+                raw_classes = json.loads(raw_classes)
+            if isinstance(raw_classes, list) and raw_classes:
+                classes = [
+                    {
+                        "class_id": int(c.get("class_id", c.get("class_index", i))),
+                        "class_name": str(c.get("class_name", "")),
+                        "class_index": int(c.get("class_index", i)),
+                    }
+                    for i, c in enumerate(raw_classes)
+                    if c.get("class_name")
+                ]
+        except Exception:
+            pass
 
-    classes = [{
-        "class_id": 0,
-        "class_name": class_name,
-        "class_index": 0,
-    }]
+    if not classes:
+        class_name = (
+            (project["class_type"] or "").strip()
+            or "plates"
+        )
+        classes = [{
+            "class_id": 0,
+            "class_name": class_name,
+            "class_index": 0,
+        }]
 
     return {
         "project_id": project_id,
@@ -1514,9 +1568,9 @@ def admin_get_annotation_image(
                     pi.drive_file_id,
                     pi.filename
 
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
+                FROM admin_annotation_image_table aa
 
-                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE pi
+                INNER JOIN admin_project_image_table pi
                     ON pi.image_id = aa.image_id
                    AND pi.admin_project_id = aa.admin_project_id
 
@@ -1582,12 +1636,13 @@ def admin_save_image_annotations(
                     aa.admin_annotation_image_id,
                     aa.image_id,
                     api.filename,
-                    ap.storage_path
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
-                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE api
+                    ap.storage_path,
+                    ap.project_classes
+                FROM admin_annotation_image_table aa
+                INNER JOIN admin_project_image_table api
                     ON api.image_id = aa.image_id
                    AND api.admin_project_id = aa.admin_project_id
-                INNER JOIN ADMIN_PROJECT_TABLE ap
+                INNER JOIN admin_project_table ap
                     ON ap.admin_project_id = aa.admin_project_id
                 WHERE aa.admin_project_id = :project_id
                   AND aa.user_id = :user_id
@@ -1615,17 +1670,12 @@ def admin_save_image_annotations(
             )
 
         for annotation in payload.annotations:
-            if annotation.class_id != 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail="This admin project supports its configured project class only.",
-                )
             if annotation.shape_type not in VALID_SHAPES:
                 raise HTTPException(status_code=400, detail="Invalid annotation shape.")
 
         connection.execute(
             text("""
-                DELETE FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                DELETE FROM admin_image_annotation_table
                 WHERE admin_annotation_image_id = :assignment_id
                   AND admin_project_id = :project_id
                   AND image_id = :image_id
@@ -1643,7 +1693,7 @@ def admin_save_image_annotations(
             coordinates = [point.model_dump() for point in annotation.coordinates]
             connection.execute(
                 text("""
-                    INSERT INTO ADMIN_IMAGE_ANNOTATION_TABLE (
+                    INSERT INTO admin_image_annotation_table (
                         admin_annotation_image_id,
                         admin_project_id,
                         image_id,
@@ -1657,7 +1707,7 @@ def admin_save_image_annotations(
                         :project_id,
                         :image_id,
                         :user_id,
-                        NULL,
+                        :class_id,
                         :shape_type,
                         :coordinates
                     )
@@ -1667,6 +1717,7 @@ def admin_save_image_annotations(
                     "project_id": project_id,
                     "image_id": assigned["image_id"],
                     "user_id": user_id,
+                    "class_id": int(annotation.class_id),
                     "shape_type": annotation.shape_type,
                     "coordinates": json.dumps(coordinates),
                 },
@@ -1675,7 +1726,7 @@ def admin_save_image_annotations(
         count = len(payload.annotations)
         connection.execute(
             text("""
-                UPDATE ADMIN_ANNOTATION_IMAGE_TABLE
+                UPDATE admin_annotation_image_table
                 SET annotation_count = :annotation_count,
                     status = CASE
                         WHEN :annotation_count > 0 THEN 'completed'
@@ -1705,8 +1756,8 @@ def admin_save_image_annotations(
         with engine.connect() as connection:
             all_rows = connection.execute(
                 text("""
-                    SELECT shape_type, coordinates
-                    FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                    SELECT shape_type, coordinates, class_id
+                    FROM admin_image_annotation_table
                     WHERE admin_project_id = :project_id
                       AND image_id = :image_id
                     ORDER BY admin_annotation_id
@@ -1730,18 +1781,35 @@ def admin_save_image_annotations(
         with Image.open(BytesIO(image_bytes)) as source_image:
             image_width, image_height = source_image.size
 
+        # Build classes_by_id mapping for YOLO labels
+        classes_by_id = {}
+        if assigned.get("project_classes"):
+            try:
+                p_classes = json.loads(assigned["project_classes"]) if isinstance(assigned["project_classes"], str) else assigned["project_classes"]
+                for i, c in enumerate(p_classes):
+                    cid = int(c.get("class_id", c.get("class_index", i)))
+                    cidx = int(c.get("class_index", i))
+                    classes_by_id[cid] = cidx
+            except Exception:
+                pass
+        if not classes_by_id:
+            classes_by_id = {0: 0}
+
         combined = []
         for row in all_rows:
             coords = row["coordinates"]
             if isinstance(coords, str):
                 coords = json.loads(coords)
+            c_id = int(row["class_id"]) if row.get("class_id") is not None else 0
+            if c_id not in classes_by_id:
+                classes_by_id[c_id] = c_id
             combined.append({
-                "class_id": 0,
+                "class_id": c_id,
                 "shape_type": row["shape_type"],
                 "coordinates": coords,
             })
 
-        label_text = build_yolo_label(combined, image_width, image_height, {0: 0})
+        label_text = build_yolo_label(combined, image_width, image_height, classes_by_id)
         folders = get_project_annotation_folders(project_folder_id)
         label_filename = f"{Path(assigned['filename']).stem}.txt"
 
@@ -1816,8 +1884,8 @@ def admin_get_image_annotations(
         image = connection.execute(
             text("""
                 SELECT aa.admin_annotation_image_id, aa.image_id
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE aa
-                INNER JOIN ADMIN_PROJECT_IMAGE_TABLE pi
+                FROM admin_annotation_image_table aa
+                INNER JOIN admin_project_image_table pi
                     ON pi.image_id = aa.image_id
                    AND pi.admin_project_id = aa.admin_project_id
                 WHERE aa.admin_project_id = :project_id
@@ -1851,7 +1919,7 @@ def admin_get_image_annotations(
                     COALESCE(ia.class_id, 0) AS class_id,
                     ia.shape_type,
                     ia.coordinates
-                FROM ADMIN_IMAGE_ANNOTATION_TABLE ia
+                FROM admin_image_annotation_table ia
                 WHERE ia.admin_annotation_image_id = :annotation_image_id
                   AND ia.admin_project_id = :project_id
                   AND ia.image_id = :image_id

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react'
 import LoginPage from './pages/auth/LoginPage'
-import RegisterPage from './pages/auth/RegisterPage'
+import ForgotPasswordPage from './pages/auth/ForgotPasswordPage'
 import WorkspacePage from './pages/projects/WorkspacePage'
-import './styles/Workspace.css'
+import LaunchPage from './pages/launch/LaunchPage'
+import ModelTestingPage from './pages/model_test/ModelTestingPage'
 import AdminPortal from './pages/admin/AdminPortal'
+import { handleApiResponse } from './utils/apiError'
+import './styles/Workspace.css'
+import { API_BASE } from './config/api'
+type AuthView = 'launch' | 'login' | 'forgot-password' | 'workspace' | 'model-test'
 
-type AuthView = 'login' | 'register' | 'workspace'
-const API_BASE = 'http://localhost:8000'
 
 interface AuthUser {
   user_id: number
@@ -15,7 +18,7 @@ interface AuthUser {
 }
 
 export default function App() {
-  const [view, setView] = useState<AuthView>('login')
+  const [view, setView] = useState<AuthView>('launch')
   const [userEmail, setUserEmail] = useState('')
 
   useEffect(() => {
@@ -60,46 +63,24 @@ export default function App() {
       body: JSON.stringify({ identifier, password }),
     })
 
-    const result = await response.json().catch(() => ({}))
-
-    if (!response.ok) {
-      throw new Error(result.detail || 'Invalid username/email or password.')
-    }
+    await handleApiResponse(response, 'Invalid username/email or password.')
 
     const meResponse = await fetch(`${API_BASE}/auth/me`, {
       method: 'GET',
       credentials: 'include',
     })
-    const meResult = await meResponse.json().catch(() => ({}))
+    const meResult = await handleApiResponse<{ user?: AuthUser }>(
+      meResponse,
+      'Login succeeded, but your session could not be verified.'
+    )
 
-    if (!meResponse.ok || !meResult.user) {
-      throw new Error('Login succeeded, but your session could not be verified.')
+    if (!meResult.user) {
+      throw new Error('Login succeeded, but user account details could not be retrieved.')
     }
 
     const user: AuthUser = meResult.user
     setUserEmail(user.email)
     setView('workspace')
-  }
-
-  async function handleRegister(
-    username: string,
-    email: string,
-    password: string,
-  ): Promise<void> {
-    const response = await fetch(`${API_BASE}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, email, password }),
-    })
-
-    const result = await response.json().catch(() => ({}))
-
-    if (!response.ok) {
-      throw new Error(result.detail || 'Registration failed.')
-    }
-
-    setUserEmail('')
-    setView('login')
   }
 
   async function handleLogout(): Promise<void> {
@@ -113,7 +94,7 @@ export default function App() {
     }
 
     setUserEmail('')
-    setView('login')
+    setView('launch')
   }
 
   if (view === 'workspace') {
@@ -132,19 +113,37 @@ export default function App() {
     )
   }
 
-  if (view === 'register') {
+  if (view === 'model-test') {
+    return <ModelTestingPage onBack={() => setView('launch')} />
+  }
+
+  if (view === 'forgot-password') {
     return (
-      <RegisterPage
-        onRegister={handleRegister}
-        onLogin={() => setView('login')}
+      <ForgotPasswordPage
+        onBackToLogin={() => setView('login')}
+      />
+    )
+  }
+
+  if (view === 'login') {
+    return (
+      <LoginPage
+        onLogin={handleLogin}
+        onForgotPassword={() => setView('forgot-password')}
+        onBack={() => setView('launch')}
       />
     )
   }
 
   return (
-    <LoginPage
-      onLogin={handleLogin}
-      onRegister={() => setView('register')}
+    <LaunchPage
+      onNavigate={(target) => {
+        if (target === 'admin') {
+          window.location.href = '/admin'
+        } else {
+          setView(target)
+        }
+      }}
     />
   )
 }

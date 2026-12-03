@@ -14,7 +14,7 @@ from googleapiclient.http import MediaIoBaseUpload
 
 
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BACKEND_DIR / ".env")
 
 ROOT_FOLDER_ID = os.getenv("GOOGLE_DRIVE_ROOT_FOLDER_ID")
@@ -157,13 +157,21 @@ def get_drive_service():
         ) from exc
 
 def safe_name(value: str) -> str:
-
-    result = "".join(
+    cleaned = "".join(
         ch if ch.isalnum() or ch in "-_ ." else "_"
         for ch in value
-    ).strip(" .")
+    ).strip(" ")
 
-    return result[:120] or "unnamed"
+    if "." in cleaned:
+        stem, ext = cleaned.rsplit(".", 1)
+        stem = stem.strip(" .")
+        ext = ext.strip(" .")
+        if ext:
+            max_stem = max(10, 180 - len(ext) - 1)
+            stem = stem[:max_stem]
+            return f"{stem}.{ext}" if stem else ext
+
+    return cleaned[:180].strip(" .") or "unnamed"
 
 
 
@@ -225,10 +233,7 @@ def create_project_drive_folder(
 
     Returns (project_folder_id, project_folder_name).
     """
-    normalized_class = (class_name or "").strip().lower()
-
-    if normalized_class not in CLASS_NAMES:
-        raise ValueError("Unsupported annotation class.")
+    normalized_class = safe_name((class_name or "").strip().lower()) or "plates"
 
     service = get_drive_service()
 
@@ -530,45 +535,17 @@ def get_dataset_project_root(
 def create_admin_project_drive_folder(
     project_id: int,
     project_name: str,
-    class_name: str,
+    class_name: str | None = None,
 ) -> tuple[str, str]:
     """
-    Admin project structure:
-
-    plates/
-        1_Project_A/
-            images/
-            labels/
-
-    characters/
-        2_Project_B/
-            images/
-            labels/
+    Admin working project structure:
+      admin/{project_id}_{project_name}/images/
+      admin/{project_id}_{project_name}/labels/
     """
-
-    normalized_class = (class_name or "").strip().lower()
-
-    if normalized_class not in CLASS_NAMES:
-        raise ValueError("Unsupported annotation class.")
-
     service = get_drive_service()
-
-    # 1. Find or create the selected class folder
-    class_folder_id = find_or_create_folder(
-        service,
-        normalized_class,
-        ROOT_FOLDER_ID,
-    )
-
-    # 2. Create the admin project folder inside that class
-    project_folder_name = (
-        f"{int(project_id)}_{safe_name(project_name)}"
-    )
-
+    admin_folder_id = find_or_create_folder(service, "admin", ROOT_FOLDER_ID)
+    project_folder_name = f"{int(project_id)}_{safe_name(project_name)}"
     project_folder_id = find_or_create_folder(
-        service,
-        project_folder_name,
-        class_folder_id,
+        service, project_folder_name, admin_folder_id
     )
-
     return project_folder_id, project_folder_name

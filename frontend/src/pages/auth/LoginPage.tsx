@@ -1,44 +1,49 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from 'lucide-react'
+import { formatApiErrorMessage } from '../../utils/apiError'
 import './AuthPage.css'
 
 type LoginPageProps = {
   onLogin: (email: string, password: string) => void
-  onRegister: () => void
+  onForgotPassword?: () => void
+  onBack?: () => void
 }
 
-export default function LoginPage({ onLogin, onRegister }: LoginPageProps) {
+export default function LoginPage({ onLogin, onForgotPassword, onBack }: LoginPageProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
 
-  
-async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-  event.preventDefault()
-  setError('')
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
 
-  if (!email.trim() || !password) {
-    setError('Please enter your username/email and password.')
-    return
+    if (!email.trim() || !password) {
+      setError('Please enter your username/email and password.')
+      return
+    }
+
+    try {
+      await onLogin(email.trim(), password)
+    } catch (error) {
+      setError(formatApiErrorMessage(error, 'Login failed. Please try again.'))
+    }
   }
-
-  try {
-    await onLogin(email.trim(), password)
-  } catch (error) {
-    setError(
-      error instanceof Error
-        ? error.message
-        : 'Login failed. Please try again.'
-    )
-  }
-}
-
 
   return (
     <main className="auth-page">
       <section className="auth-brand-panel">
-        <a className="auth-brand" href="/" onClick={(event) => event.preventDefault()}>
+        <a
+          className="auth-brand"
+          href="/"
+          onClick={(event) => {
+            event.preventDefault()
+            onBack?.()
+          }}
+          title={onBack ? 'Return to Launch Page' : undefined}
+          style={{ cursor: onBack ? 'pointer' : 'default' }}
+        >
           <span className="brand-symbol">W</span>
           <span>WIITRONICS</span>
         </a>
@@ -68,11 +73,33 @@ async function handleSubmit(event: FormEvent<HTMLFormElement>) {
           </div>
         </div>
 
-        <p className="brand-copyright">© {new Date().getFullYear()} Wiitronics</p>
+        <p className="brand-copyright">© {new Date().getFullYear()} Wiitronics Solutions</p>
       </section>
 
       <section className="auth-form-panel">
         <div className="auth-form-container">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--accent, #635bdb)',
+                fontSize: '13px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                marginBottom: '18px',
+                padding: 0,
+              }}
+            >
+              <ArrowLeft size={16} /> Back to Launch Portal
+            </button>
+          )}
+
           <div className="mobile-brand">
             <span className="brand-symbol">W</span>
             <span>WIITRONICS</span>
@@ -134,10 +161,12 @@ async function handleSubmit(event: FormEvent<HTMLFormElement>) {
             </button>
           </form>
 
-          <p className="auth-switch">
-            Don't have an account?{' '}
-            <button type="button" onClick={onRegister}>Create an account</button>
-          </p>
+          {onForgotPassword && (
+            <p className="auth-switch">
+              Forgot or need to change password?{' '}
+              <button type="button" onClick={onForgotPassword}>Change password</button>
+            </p>
+          )}
 
           <div className="auth-security">
             <LockKeyhole size={15} />

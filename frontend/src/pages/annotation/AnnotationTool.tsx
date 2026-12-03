@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import '../../styles/AnnotationTool.css'
+import { formatApiErrorMessage, handleApiResponse } from '../../utils/apiError'
+import { API_BASE as API } from '../../config/api'
 
-const API = 'http://localhost:8000'
+const createAnnotationId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `ann-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
 
 type Status = 'annotated' | 'unannotated'
 type Tool = 'select' | 'rectangle' | 'polygon' | 'freehand'
@@ -51,6 +58,7 @@ interface Props {
   readOnly?: boolean
   adminUserId?: number
   projectSource?: 'personal' | 'admin_assigned'
+  isAdmin?: boolean
 }
 
 const headers = { 'Content-Type': 'application/json' }
@@ -127,6 +135,7 @@ export default function AnnotationTool({
   readOnly = false,
   adminUserId,
   projectSource = 'personal',
+  isAdmin = false,
 }: Props) {
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [images, setImages] = useState<ImageItem[]>([])
@@ -171,6 +180,7 @@ export default function AnnotationTool({
   })
   const [aiEnabled, setAiEnabled] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
+  const [movingFinal, setMovingFinal] = useState(false)
   const [annotationsLoadedFor, setAnnotationsLoadedFor] = useState<string | null>(null)
 
   const aiRequestRef = useRef<AbortController | null>(null)
@@ -189,6 +199,7 @@ export default function AnnotationTool({
   } | null>(null)
 
   const isAdminReviewMode = readOnly && typeof adminUserId === 'number'
+  const isReviewOrAdmin = isAdminReviewMode || Boolean(isAdmin)
   const canEdit = !readOnly || (isAdminReviewMode && adminEditMode)
 
   const activeImage = images[activeIndex]
@@ -415,7 +426,7 @@ export default function AnnotationTool({
           }
 
           return {
-            id: crypto.randomUUID(),
+            id: createAnnotationId(),
             class_id: targetClass.class_id,
             shape_type: 'rectangle',
             coordinates: [
@@ -701,7 +712,7 @@ export default function AnnotationTool({
         const loaded: Annotation[] = data.annotations.map(
           (a: Annotation) => ({
             ...a,
-            id: String(a.annotation_id ?? a.id ?? crypto.randomUUID()),
+            id: String(a.annotation_id ?? a.id ?? createAnnotationId()),
           }),
         )
 
@@ -965,7 +976,7 @@ export default function AnnotationTool({
     record([
       ...annotations,
       {
-        id: crypto.randomUUID(),
+        id: createAnnotationId(),
         class_id: activeClass,
         shape_type: tool,
         coordinates: points,
@@ -982,7 +993,7 @@ export default function AnnotationTool({
     record([
       ...annotations,
       {
-        id: crypto.randomUUID(),
+        id: createAnnotationId(),
         class_id: activeClass,
         shape_type: 'polygon',
         coordinates: draft,
@@ -1073,12 +1084,35 @@ export default function AnnotationTool({
 
       return true
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : 'Save failed',
-      )
+      setMessage(formatApiErrorMessage(error, 'Save failed'))
       return false
     } finally {
       setBusy(false)
+    }
+  }
+
+  const handleMoveToFinal = async () => {
+    if (busy || movingFinal) return
+    setMovingFinal(true)
+    setMessage('Moving annotations to final Google Drive destination...')
+    try {
+      const url = adminUserId
+        ? `${API}/admin/projects/${projectId}/move-to-final?user_id=${adminUserId}`
+        : `${API}/admin/projects/${projectId}/move-to-final`
+
+      const res = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+      })
+      const data = await handleApiResponse<{ message: string; folder: string; count: number }>(
+        res,
+        'Could not move annotations to final folder.'
+      )
+      setMessage(`✓ ${data.message || 'Annotations moved to final folder!'} (${data.folder || ''})`)
+    } catch (err) {
+      setMessage(formatApiErrorMessage(err, 'Failed to move to final folder.'))
+    } finally {
+      setMovingFinal(false)
     }
   }
 
@@ -1475,6 +1509,28 @@ export default function AnnotationTool({
             </button>
           )}
 
+          {isReviewOrAdmin && (
+            <button
+              type="button"
+              className="ann-move-final-btn"
+              style={{
+                border: '1px solid #10b981',
+                borderRadius: 8,
+                padding: '8px 13px',
+                fontWeight: 650,
+                color: '#fff',
+                background: '#059669',
+                cursor: busy || movingFinal ? 'not-allowed' : 'pointer',
+                fontSize: 12,
+              }}
+              disabled={busy || movingFinal}
+              onClick={() => void handleMoveToFinal()}
+              title="Export and store annotations into the final class folder in Google Drive"
+            >
+              {movingFinal ? 'Moving to final...' : 'Move to final'}
+            </button>
+          )}
+
           {canEdit && (
             <>
               <label className="ann-autosave-toggle">
@@ -1848,9 +1904,17 @@ export default function AnnotationTool({
                     ? 'selected'
                     : ''
                 }`}
-                onClick={() =>
+                onClick={() => {
                   setActiveClass(item.class_id)
-                }
+                  if (selected !== null && canEdit) {
+                    setAnnotations(prev =>
+                      prev.map((ann, i) =>
+                        i === selected ? { ...ann, class_id: item.class_id } : ann,
+                      ),
+                    )
+                    setDirty(true)
+                  }
+                }}
               >
                 <span>{item.class_index}</span>
 
@@ -1893,13 +1957,45 @@ export default function AnnotationTool({
                 onClick={!canEdit ? undefined : () => {
                   setSelected(index)
                   setTool('select')
+                  setActiveClass(annotation.class_id)
                 }}
               >
                 <span>{index + 1}</span>
 
-                {classes.find(
-                  c => c.class_id === annotation.class_id,
-                )?.class_name || 'Unknown'}
+                {classes.length > 1 && canEdit ? (
+                  <select
+                    value={annotation.class_id}
+                    onClick={e => e.stopPropagation()}
+                    onChange={e => {
+                      const newClassId = Number(e.target.value)
+                      setAnnotations(prev =>
+                        prev.map((ann, i) => i === index ? { ...ann, class_id: newClassId } : ann)
+                      )
+                      setActiveClass(newClassId)
+                      setDirty(true)
+                    }}
+                    style={{
+                      padding: '2px 6px',
+                      fontSize: 11,
+                      fontWeight: 600,
+                      borderRadius: 4,
+                      background: 'rgba(255,255,255,0.08)',
+                      color: 'inherit',
+                      border: '1px solid rgba(255,255,255,0.25)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {classes.map(c => (
+                      <option key={c.class_id} value={c.class_id} style={{ background: '#1e293b', color: '#fff' }}>
+                        {c.class_index}: {c.class_name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  classes.find(
+                    c => c.class_id === annotation.class_id,
+                  )?.class_name || 'Unknown'
+                )}
                 {annotation.source === 'ai' && (
                   <span className="ai-prediction-badge">
                     AI · {

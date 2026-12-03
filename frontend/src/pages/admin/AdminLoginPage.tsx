@@ -1,6 +1,7 @@
 
 import { useState, type FormEvent } from 'react'
 import { ShieldCheck, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react'
+import { formatApiErrorMessage } from '../../utils/apiError'
 import './Admin.css'
 
 interface AdminLoginPageProps {
@@ -22,7 +23,7 @@ export default function AdminLoginPage({ onLogin }: AdminLoginPageProps) {
     try {
       await onLogin(username.trim(), password)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Admin login failed.')
+      setError(formatApiErrorMessage(err, 'Admin login failed.'))
     } finally {
       setLoading(false)
     }

@@ -49,15 +49,19 @@ def _drive_files_recursive(service, folder_id: str, relative_dir: str = ""):
         for item in response.get("files", []):
             name = item.get("name", "")
             item_id = item.get("id")
+            mime_type = item.get("mimeType", "")
             if not item_id or not name:
                 continue
 
-            if item.get("mimeType") == DRIVE_FOLDER_MIME:
+            if mime_type == DRIVE_FOLDER_MIME:
                 child_dir = f"{relative_dir}/{name}".strip("/")
                 found.extend(
                     _drive_files_recursive(service, item_id, child_dir)
                 )
-            elif PurePosixPath(name).suffix.lower() in IMAGE_EXTENSIONS:
+            elif (
+                mime_type.startswith("image/")
+                or PurePosixPath(name).suffix.lower() in IMAGE_EXTENSIONS
+            ):
                 relative_name = f"{relative_dir}/{name}".strip("/")
                 found.append({
                     "drive_file_id": str(item_id),
@@ -76,7 +80,7 @@ def _drive_files_recursive(service, folder_id: str, relative_dir: str = ""):
 def _sync_project_images_from_drive(project_id: int) -> int:
     """
     Synchronize all images from the project's Google Drive images folder
-    into ADMIN_PROJECT_IMAGE_TABLE.
+    into admin_project_image_table.
 
     Existing image records and assignments are preserved.
     Only newly discovered Drive images are inserted.
@@ -84,7 +88,7 @@ def _sync_project_images_from_drive(project_id: int) -> int:
     with engine.connect() as conn:
         project = conn.execute(text("""
             SELECT admin_project_id, storage_path
-            FROM ADMIN_PROJECT_TABLE
+            FROM admin_project_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id}).mappings().first()
 
@@ -93,7 +97,7 @@ def _sync_project_images_from_drive(project_id: int) -> int:
 
         dataset = conn.execute(text("""
             SELECT admin_dataset_id, storage_path
-            FROM ADMIN_DATASET_TABLE
+            FROM admin_dataset_table
             WHERE admin_project_id = :project_id
             ORDER BY admin_dataset_id DESC
             LIMIT 1
@@ -130,33 +134,6 @@ def _sync_project_images_from_drive(project_id: int) -> int:
         images_folder_id, _labels_folder_id = (
             create_project_dataset_folders(service, root_folder_id)
         )
-        print("PROJECT ROOT ID:", root_folder_id)
-        print("IMAGES FOLDER ID:", images_folder_id)
-
-        root_info = service.files().get(
-            fileId=root_folder_id,
-            fields="id,name,mimeType,parents,trashed"
-        ).execute()
-
-        print("ROOT INFO:", root_info)
-
-        children = service.files().list(
-            q=f"'{root_folder_id}' in parents and trashed = false",
-            spaces="drive",
-            pageSize=100,
-            fields="files(id,name,mimeType,parents)"
-        ).execute()
-
-        print("ROOT CHILDREN:", children.get("files", []))
-
-        image_children = service.files().list(
-            q=f"'{images_folder_id}' in parents and trashed = false",
-            spaces="drive",
-            pageSize=100,
-            fields="files(id,name,mimeType,parents)"
-        ).execute()
-
-        print("IMAGE FOLDER CHILDREN:", image_children.get("files", []))
         drive_images = _drive_files_recursive(
             service, images_folder_id
         )
@@ -182,14 +159,14 @@ def _sync_project_images_from_drive(project_id: int) -> int:
 
             conn.execute(text("""
                 SELECT admin_project_id
-                FROM ADMIN_PROJECT_TABLE
+                FROM admin_project_table
                 WHERE admin_project_id = :project_id
                 FOR UPDATE
             """), {"project_id": project_id}).first()
 
             existing_rows = conn.execute(text("""
                 SELECT drive_file_id, sequence_no
-                FROM ADMIN_PROJECT_IMAGE_TABLE
+                FROM admin_project_image_table
                 WHERE admin_project_id = :project_id
                 ORDER BY sequence_no
             """), {"project_id": project_id}).mappings().all()
@@ -211,7 +188,7 @@ def _sync_project_images_from_drive(project_id: int) -> int:
                     continue
 
                 conn.execute(text("""
-                    INSERT INTO ADMIN_PROJECT_IMAGE_TABLE
+                    INSERT INTO admin_project_image_table
                         (
                             admin_project_id,
                             admin_dataset_id,
@@ -240,12 +217,12 @@ def _sync_project_images_from_drive(project_id: int) -> int:
 
             actual_count = int(conn.execute(text("""
                 SELECT COUNT(*)
-                FROM ADMIN_PROJECT_IMAGE_TABLE
+                FROM admin_project_image_table
                 WHERE admin_project_id = :project_id
             """), {"project_id": project_id}).scalar() or 0)
 
             conn.execute(text("""
-                UPDATE ADMIN_PROJECT_TABLE
+                UPDATE admin_project_table
                 SET total_images = :total_images
                 WHERE admin_project_id = :project_id
             """), {
@@ -254,7 +231,7 @@ def _sync_project_images_from_drive(project_id: int) -> int:
             })
 
             conn.execute(text("""
-                UPDATE ADMIN_DATASET_TABLE
+                UPDATE admin_dataset_table
                 SET file_count = :file_count,
                     status = 'ready'
                 WHERE admin_dataset_id = :dataset_id
@@ -270,12 +247,16 @@ def _sync_project_images_from_drive(project_id: int) -> int:
     except Exception as exc:
         raise HTTPException(
             status_code=500,
-            detail="Could not synchronize Drive images with ADMIN_PROJECT_IMAGE_TABLE."
+            detail="Could not synchronize Drive images with admin_project_image_table."
         ) from exc
 
 @router.get("/{project_id}/share-work")
 def get_share_work(project_id: int, request: Request):
     check_admin(request)
+    try:
+        _sync_project_images_from_drive(project_id)
+    except Exception:
+        pass
 
     with engine.connect() as conn:
         project = conn.execute(text("""
@@ -284,7 +265,7 @@ def get_share_work(project_id: int, request: Request):
                 project_name,
                 project_code,
                 total_images
-            FROM ADMIN_PROJECT_TABLE
+            FROM admin_project_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id}).mappings().first()
 
@@ -303,13 +284,13 @@ def get_share_work(project_id: int, request: Request):
                     THEN 1 ELSE 0 END
                 ), 0) AS annotated,
                 COUNT(DISTINCT user_id) AS annotators
-            FROM ADMIN_ANNOTATION_IMAGE_TABLE
+            FROM admin_annotation_image_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id}).mappings().first()
 
         actual_images = int(conn.execute(text("""
             SELECT COUNT(*)
-            FROM ADMIN_PROJECT_IMAGE_TABLE
+            FROM admin_project_image_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id}).scalar() or 0)
 
@@ -345,12 +326,12 @@ def get_share_work(project_id: int, request: Request):
         a.status,
         a.assigned_at
 
-    FROM ADMIN_PROJECT_ASSIGNMENT_TABLE a
+    FROM admin_project_assignment_table a
 
-    JOIN USER_TABLE u
+    JOIN user_table u
         ON u.user_id = a.user_id
 
-    LEFT JOIN ADMIN_ANNOTATION_IMAGE_TABLE ai
+    LEFT JOIN admin_annotation_image_table ai
         ON ai.assignment_id = a.assignment_id
         AND ai.admin_project_id = a.admin_project_id
         AND ai.user_id = a.user_id
@@ -407,7 +388,7 @@ def get_available_annotators(project_id: int, request: Request):
     with engine.connect() as conn:
         exists = conn.execute(text("""
             SELECT admin_project_id
-            FROM ADMIN_PROJECT_TABLE
+            FROM admin_project_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id}).first()
 
@@ -422,14 +403,14 @@ def get_available_annotators(project_id: int, request: Request):
                 CASE
                     WHEN EXISTS (
                         SELECT 1
-                        FROM USER_SESSIONS s
+                        FROM user_sessions s
                         WHERE s.user_id = u.user_id
                           AND s.revoked_at IS NULL
                           AND s.expires_at > UTC_TIMESTAMP(6)
                     )
                     THEN 1 ELSE 0
                 END AS is_online
-            FROM USER_TABLE u
+            FROM user_table u
             WHERE u.is_active = 1
             ORDER BY u.username ASC
         """)).mappings().all()
@@ -466,7 +447,7 @@ def assign_project_images(
 
         project = conn.execute(text("""
             SELECT admin_project_id
-            FROM ADMIN_PROJECT_TABLE
+            FROM admin_project_table
             WHERE admin_project_id = :project_id
             FOR UPDATE
         """), {
@@ -482,7 +463,7 @@ def assign_project_images(
         active_users = conn.execute(
             text("""
                 SELECT user_id
-                FROM USER_TABLE
+                FROM user_table
                 WHERE is_active = 1
                   AND user_id IN :user_ids
             """).bindparams(
@@ -502,7 +483,7 @@ def assign_project_images(
 
         image_rows = conn.execute(text("""
             SELECT image_id, sequence_no
-            FROM ADMIN_PROJECT_IMAGE_TABLE
+            FROM admin_project_image_table
             WHERE admin_project_id = :project_id
             ORDER BY sequence_no ASC
         """), {
@@ -518,14 +499,24 @@ def assign_project_images(
         sequences = [int(row["sequence_no"]) for row in image_rows]
 
         if len(sequences) != len(set(sequences)):
-            raise HTTPException(
-                status_code=409,
-                detail="Duplicate image sequence numbers found."
-            )
+            for new_seq, row in enumerate(image_rows, start=1):
+                conn.execute(text("""
+                    UPDATE admin_project_image_table
+                    SET sequence_no = :seq
+                    WHERE image_id = :img_id
+                """), {"seq": new_seq, "img_id": row["image_id"]})
+            image_rows = conn.execute(text("""
+                SELECT image_id, sequence_no
+                FROM admin_project_image_table
+                WHERE admin_project_id = :project_id
+                ORDER BY sequence_no ASC
+            """), {
+                "project_id": project_id
+            }).mappings().all()
 
         assigned_rows = conn.execute(text("""
             SELECT image_id
-            FROM ADMIN_ANNOTATION_IMAGE_TABLE
+            FROM admin_annotation_image_table
             WHERE admin_project_id = :project_id
         """), {
             "project_id": project_id
@@ -573,7 +564,7 @@ def assign_project_images(
             end_sequence = max(sequences_for_user)
 
             result = conn.execute(text("""
-                INSERT INTO ADMIN_PROJECT_ASSIGNMENT_TABLE
+                INSERT INTO admin_project_assignment_table
                     (
                         admin_project_id,
                         user_id,
@@ -608,7 +599,7 @@ def assign_project_images(
 
             for image in selected:
                 conn.execute(text("""
-                    INSERT INTO ADMIN_ANNOTATION_IMAGE_TABLE
+                    INSERT INTO admin_annotation_image_table
                         (
                             admin_project_id,
                             image_id,

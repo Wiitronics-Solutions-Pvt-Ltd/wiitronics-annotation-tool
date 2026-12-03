@@ -6,9 +6,9 @@ import {
 
 import ProjectsPage from '../projects/ProjectsPage'
 import AdminShareWorkPage from './AdminShareWorkPage'
+import { formatApiErrorMessage } from '../../utils/apiError'
 import '../../styles/AdminProjectPage.css'
-
-const API_BASE = 'http://localhost:8000'
+import { API_BASE } from '../../config/api'
 
 type AdminProject = {
   project_id: number
@@ -35,12 +35,24 @@ export default function AdminProjectPage({ onBack }: Props) {
   const [actionId, setActionId] = useState<number | null>(null)
 
   const [uploadMode, setUploadMode] = useState<'replace' | 'add-on'>('replace')
+  const [replaceSubMode, setReplaceSubMode] = useState<'all' | 'selective'>('all')
   const [uploadTarget, setUploadTarget] = useState<AdminProject | null>(null)
   const [uploadType, setUploadType] = useState<
     'multiple_files' | 'zip' | 'folder' | 'single_file'
   >('multiple_files')
+  const [projectImages, setProjectImages] = useState<Array<{
+    image_id: number
+    drive_file_id: string
+    filename: string
+    sequence_no: number
+  }>>([])
+  const [loadingImages, setLoadingImages] = useState(false)
+  const [selectedImageIds, setSelectedImageIds] = useState<Set<number>>(new Set())
+  const [selectiveFiles, setSelectiveFiles] = useState<File[]>([])
+  const [successMessage, setSuccessMessage] = useState('')
 
   const fileRef = useRef<HTMLInputElement>(null)
+  const selectiveFileRef = useRef<HTMLInputElement>(null)
 
   // Share Work navigation state
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null)
@@ -62,7 +74,7 @@ export default function AdminProjectPage({ onBack }: Props) {
 
       setProjects(Array.isArray(result.projects) ? result.projects : [])
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load admin projects.')
+      setError(formatApiErrorMessage(err, 'Could not load admin projects.'))
     } finally {
       setLoading(false)
     }
@@ -122,10 +134,111 @@ export default function AdminProjectPage({ onBack }: Props) {
       setUploadTarget(null)
       await loadProjects()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Dataset operation failed.')
+      setError(formatApiErrorMessage(err, 'Dataset operation failed.'))
     } finally {
       setActionId(null)
       if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const fetchProjectImages = useCallback(async (projectId: number) => {
+    setLoadingImages(true)
+    setError('')
+    setSelectedImageIds(new Set())
+    setSelectiveFiles([])
+    try {
+      const response = await fetch(`${API_BASE}/admin/projects/${projectId}/images`, {
+        credentials: 'include',
+      })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(result.detail || 'Could not load project images.')
+      }
+      setProjectImages(Array.isArray(result.images) ? result.images : [])
+    } catch (err) {
+      setError(formatApiErrorMessage(err, 'Could not load project images.'))
+    } finally {
+      setLoadingImages(false)
+    }
+  }, [])
+
+  function toggleImageSelection(imageId: number) {
+    setSelectedImageIds(prev => {
+      const next = new Set(prev)
+      if (next.has(imageId)) {
+        next.delete(imageId)
+      } else {
+        next.add(imageId)
+      }
+      return next
+    })
+  }
+
+  function selectAllImages() {
+    setSelectedImageIds(new Set(projectImages.map(img => img.image_id)))
+  }
+
+  function deselectAllImages() {
+    setSelectedImageIds(new Set())
+  }
+
+  async function handleReplaceSelective() {
+    if (!uploadTarget || !selectiveFiles.length || selectedImageIds.size === 0) return
+
+    setActionId(uploadTarget.project_id)
+    setError('')
+    setSuccessMessage('')
+
+    try {
+      const body = new FormData()
+      body.append('selected_image_ids', JSON.stringify(Array.from(selectedImageIds)))
+
+      const actualType =
+        uploadType === 'folder'
+          ? 'folder'
+          : uploadType === 'zip'
+            ? 'zip'
+            : selectiveFiles.length === 1
+              ? 'single_file'
+              : 'multiple_files'
+
+      body.append('upload_type', actualType)
+
+      Array.from(selectiveFiles).forEach(file => {
+        const relative =
+          uploadType === 'folder' &&
+          (file as File & { webkitRelativePath?: string }).webkitRelativePath
+            ? (file as File & { webkitRelativePath?: string }).webkitRelativePath!
+            : file.name
+
+        body.append('files', file, relative)
+      })
+
+      const response = await fetch(
+        `${API_BASE}/admin/projects/${uploadTarget.project_id}/replace-selective`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          body,
+        }
+      )
+
+      const result = await response.json().catch(() => ({}))
+
+      if (!response.ok) {
+        throw new Error(result.detail || 'Selective dataset replacement failed.')
+      }
+
+      setSuccessMessage(result.message || 'Selected images replaced successfully.')
+      setUploadTarget(null)
+      setSelectedImageIds(new Set())
+      setSelectiveFiles([])
+      if (selectiveFileRef.current) selectiveFileRef.current.value = ''
+      await loadProjects()
+    } catch (err) {
+      setError(formatApiErrorMessage(err, 'Selective dataset replacement failed.'))
+    } finally {
+      setActionId(null)
     }
   }
 
@@ -152,7 +265,7 @@ export default function AdminProjectPage({ onBack }: Props) {
 
       await loadProjects()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete project.')
+      setError(formatApiErrorMessage(err, 'Could not delete project.'))
     } finally {
       setActionId(null)
     }
@@ -196,6 +309,10 @@ export default function AdminProjectPage({ onBack }: Props) {
           apiEndpoint="/admin/projects/"
           showOpenProjectButton={false}
           onOpenProject={() => undefined}
+          onProjectCreated={() => {
+            setCreating(false)
+            void loadProjects()
+          }}
         />
       </section>
     )
@@ -240,6 +357,24 @@ export default function AdminProjectPage({ onBack }: Props) {
         </div>
       )}
 
+      {successMessage && (
+        <div
+          role="status"
+          style={{
+            padding: '12px 16px',
+            background: 'rgba(16, 185, 129, 0.15)',
+            border: '1px solid #10b981',
+            borderRadius: 8,
+            color: '#10b981',
+            marginBottom: 20,
+            fontWeight: 600,
+            fontSize: 14,
+          }}
+        >
+          ✓ {successMessage}
+        </div>
+      )}
+
       {uploadTarget && (
         <div className="project-upload-panel">
           <div className="section-heading">
@@ -254,41 +389,302 @@ export default function AdminProjectPage({ onBack }: Props) {
             <button
               className="text-button"
               type="button"
-              onClick={() => setUploadTarget(null)}
+              onClick={() => {
+                setUploadTarget(null)
+                setSelectedImageIds(new Set())
+                setSelectiveFiles([])
+              }}
             >
               Cancel
             </button>
           </div>
 
-          <div className="replace-dataset-options">
-            <label>
-              Upload type
-              <select
-                value={uploadType}
-                onChange={e =>
-                  setUploadType(e.target.value as typeof uploadType)
-                }
+          {uploadMode === 'replace' && (
+            <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
+              <button
+                type="button"
+                className={`secondary-button ${replaceSubMode === 'all' ? 'active-tab' : ''}`}
+                style={{
+                  flex: 1,
+                  padding: '9px 16px',
+                  fontWeight: 650,
+                  fontSize: 13,
+                  background: replaceSubMode === 'all' ? '#4f46e5' : 'rgba(255,255,255,0.06)',
+                  color: replaceSubMode === 'all' ? '#fff' : 'inherit',
+                  border: replaceSubMode === 'all' ? '1px solid #6366f1' : '1px solid var(--admin-border, #334155)',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
+                }}
+                onClick={() => setReplaceSubMode('all')}
               >
-                <option value="multiple_files">Multiple files</option>
-                <option value="single_file">Single file</option>
-                <option value="zip">ZIP archive</option>
-                <option value="folder">Folder</option>
-              </select>
-            </label>
+                Replace All Dataset
+              </button>
+              <button
+                type="button"
+                className={`secondary-button ${replaceSubMode === 'selective' ? 'active-tab' : ''}`}
+                style={{
+                  flex: 1,
+                  padding: '9px 16px',
+                  fontWeight: 650,
+                  fontSize: 13,
+                  background: replaceSubMode === 'selective' ? '#4f46e5' : 'rgba(255,255,255,0.06)',
+                  color: replaceSubMode === 'selective' ? '#fff' : 'inherit',
+                  border: replaceSubMode === 'selective' ? '1px solid #6366f1' : '1px solid var(--admin-border, #334155)',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
+                }}
+                onClick={() => {
+                  setReplaceSubMode('selective')
+                  void fetchProjectImages(uploadTarget.project_id)
+                }}
+              >
+                Replace Selective Images
+              </button>
+            </div>
+          )}
 
-            <input
-              ref={fileRef}
-              type="file"
-              multiple={uploadType !== 'single_file' && uploadType !== 'zip'}
-              accept={uploadType === 'zip' ? '.zip' : 'image/*'}
-              {...(
-                uploadType === 'folder'
-                  ? { webkitdirectory: '', directory: '' } as any
-                  : {}
+          {uploadMode === 'replace' && replaceSubMode === 'selective' ? (
+            <div className="selective-replace-container" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--admin-muted)' }}>
+                  {loadingImages ? 'Loading project images...' : `${selectedImageIds.size} of ${projectImages.length} images selected`}
+                </span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ padding: '5px 12px', fontSize: 12 }}
+                    disabled={loadingImages || projectImages.length === 0}
+                    onClick={selectAllImages}
+                  >
+                    Select All
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ padding: '5px 12px', fontSize: 12 }}
+                    disabled={loadingImages || selectedImageIds.size === 0}
+                    onClick={deselectAllImages}
+                  >
+                    Deselect All
+                  </button>
+                </div>
+              </div>
+
+              {loadingImages ? (
+                <div style={{ padding: 32, textAlign: 'center', color: 'var(--admin-muted)' }}>
+                  Loading project images...
+                </div>
+              ) : projectImages.length === 0 ? (
+                <div style={{ padding: 32, textAlign: 'center', color: 'var(--admin-muted)' }}>
+                  No images found in this project.
+                </div>
+              ) : (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
+                    gap: 12,
+                    maxHeight: 380,
+                    overflowY: 'auto',
+                    padding: 12,
+                    border: '1px solid var(--admin-border, #334155)',
+                    borderRadius: 8,
+                    background: 'rgba(0,0,0,0.15)',
+                  }}
+                >
+                  {projectImages.map(img => {
+                    const isSelected = selectedImageIds.has(img.image_id)
+                    return (
+                      <div
+                        key={img.image_id}
+                        onClick={() => toggleImageSelection(img.image_id)}
+                        style={{
+                          position: 'relative',
+                          borderRadius: 8,
+                          overflow: 'hidden',
+                          border: isSelected ? '2px solid #6366f1' : '1px solid var(--admin-border, #334155)',
+                          background: isSelected ? 'rgba(99, 102, 241, 0.15)' : 'var(--admin-card, #1e293b)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          transition: 'all 0.15s ease',
+                        }}
+                      >
+                        {/* Checkbox at top left */}
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={(e) => {
+                            e.stopPropagation()
+                            toggleImageSelection(img.image_id)
+                          }}
+                          style={{
+                            position: 'absolute',
+                            top: 8,
+                            left: 8,
+                            width: 20,
+                            height: 20,
+                            cursor: 'pointer',
+                            accentColor: '#4f46e5',
+                            zIndex: 10,
+                          }}
+                        />
+
+                        {/* Sequence number at top right */}
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: 8,
+                            right: 8,
+                            fontSize: 10,
+                            fontWeight: 700,
+                            padding: '2px 6px',
+                            background: 'rgba(0,0,0,0.65)',
+                            color: '#fff',
+                            borderRadius: 4,
+                            zIndex: 5,
+                          }}
+                        >
+                          #{img.sequence_no}
+                        </span>
+
+                        <img
+                          src={`${API_BASE}/admin/projects/${uploadTarget.project_id}/images/${img.drive_file_id}/content`}
+                          alt={img.filename}
+                          loading="lazy"
+                          style={{
+                            width: '100%',
+                            height: 100,
+                            objectFit: 'cover',
+                            background: '#0f172a',
+                          }}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLElement).style.display = 'none'
+                          }}
+                        />
+
+                        <div
+                          style={{
+                            padding: '6px 8px',
+                            fontSize: 11,
+                            color: 'var(--admin-text, #edf1f7)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={img.filename}
+                        >
+                          {img.filename}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
               )}
-              onChange={e => void handleUpload(e.currentTarget.files)}
-            />
-          </div>
+
+              {/* Replacement file selection */}
+              <div style={{ borderTop: '1px solid var(--admin-border, #334155)', paddingTop: 14 }}>
+                <h3 style={{ fontSize: 14, fontWeight: 650, marginBottom: 10, color: 'var(--admin-text)' }}>
+                  Upload replacement images:
+                </h3>
+                <div className="replace-dataset-options">
+                  <label>
+                    Upload type
+                    <select
+                      value={uploadType}
+                      onChange={e =>
+                        setUploadType(e.target.value as typeof uploadType)
+                      }
+                    >
+                      <option value="multiple_files">Multiple files</option>
+                      <option value="single_file">Single file</option>
+                      <option value="zip">ZIP archive</option>
+                      <option value="folder">Folder</option>
+                    </select>
+                  </label>
+
+                  <input
+                    ref={selectiveFileRef}
+                    type="file"
+                    multiple={uploadType !== 'single_file' && uploadType !== 'zip'}
+                    accept={uploadType === 'zip' ? '.zip' : 'image/*'}
+                    {...(
+                      uploadType === 'folder'
+                        ? { webkitdirectory: '', directory: '' } as any
+                        : {}
+                    )}
+                    onChange={e => {
+                      setSelectiveFiles(Array.from(e.currentTarget.files ?? []))
+                    }}
+                  />
+                </div>
+
+                <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                  <span style={{ fontSize: 13, color: 'var(--admin-muted)' }}>
+                    {selectedImageIds.size === 0
+                      ? 'Select at least 1 image above to replace.'
+                      : selectiveFiles.length === 0
+                        ? `${selectedImageIds.size} image(s) selected. Choose replacement files.`
+                        : `${selectedImageIds.size} image(s) will be replaced with ${selectiveFiles.length} file(s).`}
+                  </span>
+
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={
+                      selectedImageIds.size === 0 ||
+                      selectiveFiles.length === 0 ||
+                      actionId !== null
+                    }
+                    onClick={() => void handleReplaceSelective()}
+                    style={{
+                      background: '#4f46e5',
+                      padding: '8px 18px',
+                      fontWeight: 650,
+                      cursor: selectedImageIds.size === 0 || selectiveFiles.length === 0 || actionId !== null ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    {actionId === uploadTarget.project_id
+                      ? 'Replacing images...'
+                      : `Replace ${selectedImageIds.size} Selected Image${selectedImageIds.size === 1 ? '' : 's'}`}
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="replace-dataset-options">
+              <label>
+                Upload type
+                <select
+                  value={uploadType}
+                  onChange={e =>
+                    setUploadType(e.target.value as typeof uploadType)
+                  }
+                >
+                  <option value="multiple_files">Multiple files</option>
+                  <option value="single_file">Single file</option>
+                  <option value="zip">ZIP archive</option>
+                  <option value="folder">Folder</option>
+                </select>
+              </label>
+
+              <input
+                ref={fileRef}
+                type="file"
+                multiple={uploadType !== 'single_file' && uploadType !== 'zip'}
+                accept={uploadType === 'zip' ? '.zip' : 'image/*'}
+                {...(
+                  uploadType === 'folder'
+                    ? { webkitdirectory: '', directory: '' } as any
+                    : {}
+                )}
+                onChange={e => void handleUpload(e.currentTarget.files)}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -364,7 +760,12 @@ export default function AdminProjectPage({ onBack }: Props) {
                   onClick={() => {
                     setUploadTarget(project)
                     setUploadMode('replace')
+                    setReplaceSubMode('all')
                     setUploadType('multiple_files')
+                    setSelectedImageIds(new Set())
+                    setSelectiveFiles([])
+                    setError('')
+                    setSuccessMessage('')
                   }}
                 >
                   <Upload size={15} /> Replace

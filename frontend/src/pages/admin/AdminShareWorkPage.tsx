@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import '../../styles/AdminShareWorkPage.css'
-
-const API_BASE = 'http://localhost:8000'
+import { API_BASE } from '../../config/api'
 
 type Props = {
   projectId: number

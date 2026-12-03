@@ -23,7 +23,7 @@ try:
     with engine.begin() as connection:
         connection.execute(
             text("""
-                INSERT INTO ADMIN_TABLE
+                INSERT INTO admin_table
                     (username, email, password_hash, is_active)
                 VALUES
                     (:username, :email, :password_hash, TRUE)

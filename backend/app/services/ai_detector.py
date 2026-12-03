@@ -1,4 +1,5 @@
 
+import logging
 from pathlib import Path
 
 import cv2
@@ -6,6 +7,8 @@ import numpy as np
 import torch
 
 from ultralytics import YOLO
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -33,20 +36,7 @@ class PlateDetector:
         self.device = (
             0 if torch.cuda.is_available() else "cpu"
         )
-
-        print("\n" + "=" * 55)
-        print("INITIALIZING YOLO NUMBER PLATE DETECTOR")
-        print("=" * 55)
-
-        print("Model:", MODEL_PATH)
-        print("Device:", self.device)
         self.model = YOLO(str(MODEL_PATH))
-
-        print("Model loaded successfully!")
-        print("Model task:", self.model.task)
-        print("Model classes:", self.model.names)
-
-        print("=" * 55 + "\n")
 
 
     def detect(self, image_bytes: bytes):
@@ -65,13 +55,6 @@ class PlateDetector:
             raise ValueError("Invalid image received")
 
         height, width = image.shape[:2]
-
-        print("\n" + "-" * 55)
-        print("RUNNING YOLO INFERENCE")
-        print("-" * 55)
-
-        print(f"Image dimensions: {width} x {height}")
-
         debug_image = image.copy()
 
         results = self.model.predict(
@@ -115,20 +98,6 @@ class PlateDetector:
                 if x2 <= x1 or y2 <= y1:
                     continue
 
-
-                print(
-                    f"\nDetection: {class_name}"
-                )
-
-                print(
-                    f"Confidence: {confidence:.2%}"
-                )
-
-                print(
-                    f"Pixel coordinates: "
-                    f"({x1:.1f}, {y1:.1f}) "
-                    f"to ({x2:.1f}, {y2:.1f})"
-                )
 
                 cv2.rectangle(
                     debug_image,
@@ -187,19 +156,7 @@ class PlateDetector:
         )
 
         if not success:
-            print("WARNING: Could not save debug image")
-
-        print("\n" + "=" * 55)
-
-        print(
-            f"TOTAL DETECTIONS: {len(detections)}"
-        )
-
-        print(
-            f"DEBUG IMAGE: {debug_path}"
-        )
-
-        print("=" * 55 + "\n")
+            logger.warning("Could not save debug image to %s", debug_path)
 
         return detections
 

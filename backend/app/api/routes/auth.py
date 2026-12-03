@@ -14,6 +14,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.db.session import engine
+from app.services.otp_service import (
+    request_password_reset_otp,
+    verify_password_reset_otp,
+    reset_user_password,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 password_hasher = PasswordHasher()
@@ -34,6 +39,21 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class VerifyOtpRequest(BaseModel):
+    email: EmailStr
+    otp_code: str = Field(min_length=6, max_length=6)
+
+
+class ResetPasswordRequest(BaseModel):
+    email: EmailStr
+    reset_token: str = Field(min_length=10)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 def hash_session_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -50,8 +70,8 @@ def get_authenticated_user(request: Request):
             session = connection.execute(
                 text("""
                     SELECT u.user_id, u.username, u.email, u.is_active
-                    FROM USER_SESSIONS s
-                    JOIN USER_TABLE u ON u.user_id = s.user_id
+                    FROM user_sessions s
+                    JOIN user_table u ON u.user_id = s.user_id
                     WHERE s.session_id_hash = :token_hash
                       AND s.expires_at > UTC_TIMESTAMP(6)
                       AND s.revoked_at IS NULL
@@ -88,7 +108,7 @@ def register(data: RegisterRequest):
         with engine.begin() as connection:
             result = connection.execute(
                 text("""
-                    INSERT INTO USER_TABLE (username, email, password_hash)
+                    INSERT INTO user_table (username, email, password_hash)
                     VALUES (:username, :email, :password_hash)
                 """),
                 {
@@ -126,7 +146,7 @@ def login(data: LoginRequest, request: Request, response: Response):
             user = connection.execute(
                 text("""
                     SELECT user_id, username, email, password_hash, is_active
-                    FROM USER_TABLE
+                    FROM user_table
                     WHERE username = :identifier OR email = :email
                     LIMIT 1
                 """),
@@ -156,7 +176,7 @@ def login(data: LoginRequest, request: Request, response: Response):
 
             connection.execute(
                 text("""
-                    UPDATE USER_SESSIONS
+                    UPDATE user_sessions
                     SET revoked_at = UTC_TIMESTAMP(6)
                     WHERE user_id = :user_id
                       AND revoked_at IS NULL
@@ -166,7 +186,7 @@ def login(data: LoginRequest, request: Request, response: Response):
 
             connection.execute(
                 text("""
-                    INSERT INTO USER_SESSIONS
+                    INSERT INTO user_sessions
                         (session_id_hash, user_id, expires_at)
                     VALUES (:token_hash, :user_id, :expires_at)
                 """),
@@ -179,7 +199,7 @@ def login(data: LoginRequest, request: Request, response: Response):
 
             connection.execute(
                 text("""
-                    UPDATE USER_TABLE
+                    UPDATE user_table
                     SET last_login = UTC_TIMESTAMP(6)
                     WHERE user_id = :user_id
                 """),
@@ -242,7 +262,7 @@ def _revoke_current_session(
             with engine.begin() as connection:
                 connection.execute(
                     text("""
-                        UPDATE USER_SESSIONS
+                        UPDATE user_sessions
                         SET revoked_at = UTC_TIMESTAMP(6)
                         WHERE session_id_hash = :token_hash
                           AND revoked_at IS NULL
@@ -261,3 +281,22 @@ def _revoke_current_session(
         samesite="lax",
     )
     return {"message": message}
+
+
+# ---------------------------------------------------------
+# Password Reset / Change Password via Email OTP Endpoints
+# ---------------------------------------------------------
+
+@router.post("/forgot-password/send-otp")
+def send_otp_endpoint(data: ForgotPasswordRequest):
+    return request_password_reset_otp(str(data.email))
+
+
+@router.post("/forgot-password/verify-otp")
+def verify_otp_endpoint(data: VerifyOtpRequest):
+    return verify_password_reset_otp(str(data.email), data.otp_code)
+
+
+@router.post("/forgot-password/reset")
+def reset_password_endpoint(data: ResetPasswordRequest):
+    return reset_user_password(str(data.email), data.reset_token, data.new_password)

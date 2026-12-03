@@ -24,8 +24,8 @@ def require_admin(request: Request) -> dict:
             admin = connection.execute(
                 text("""
                     SELECT a.admin_id, a.username, a.email
-                    FROM ADMIN_SESSIONS s
-                    JOIN ADMIN_TABLE a ON a.admin_id = s.admin_id
+                    FROM admin_sessions s
+                    JOIN admin_table a ON a.admin_id = s.admin_id
                     WHERE s.session_id_hash = :token_hash
                       AND s.expires_at > UTC_TIMESTAMP(6)
                       AND s.revoked_at IS NULL

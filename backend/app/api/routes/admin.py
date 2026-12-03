@@ -1,4 +1,5 @@
 import io
+import json
 import logging
 import re
 import uuid
@@ -12,7 +13,7 @@ from typing import Annotated
 from sqlalchemy import bindparam
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 
 from fastapi import (
     APIRouter,
@@ -32,6 +33,7 @@ from app.db.session import engine
 from fastapi import APIRouter
 from app.api.routes.admin_router import router as admin_router
 from app.services.drive_storage import (
+    safe_name,
     CLASS_NAMES,
     ROOT_FOLDER_ID,
     create_admin_project_drive_folder,
@@ -84,8 +86,8 @@ def require_admin(request: Request) -> dict:
             admin = connection.execute(
                 text("""
                     SELECT a.admin_id, a.username, a.email
-                    FROM ADMIN_SESSIONS s
-                    JOIN ADMIN_TABLE a ON a.admin_id = s.admin_id
+                    FROM admin_sessions s
+                    JOIN admin_table a ON a.admin_id = s.admin_id
                     WHERE s.session_id_hash = :token_hash
                       AND s.expires_at > UTC_TIMESTAMP(6)
                       AND s.revoked_at IS NULL
@@ -118,7 +120,7 @@ def admin_login(data: AdminLoginRequest, response: Response):
             admin = connection.execute(
                 text("""
                     SELECT admin_id, username, email, password_hash, is_active
-                    FROM ADMIN_TABLE
+                    FROM admin_table
                     WHERE username = :username
                     LIMIT 1
                 """),
@@ -146,7 +148,7 @@ def admin_login(data: AdminLoginRequest, response: Response):
 
             connection.execute(
                 text("""
-                    UPDATE ADMIN_SESSIONS
+                    UPDATE admin_sessions
                     SET revoked_at = UTC_TIMESTAMP(6)
                     WHERE admin_id = :admin_id
                       AND revoked_at IS NULL
@@ -156,7 +158,7 @@ def admin_login(data: AdminLoginRequest, response: Response):
 
             connection.execute(
                 text("""
-                    INSERT INTO ADMIN_SESSIONS
+                    INSERT INTO admin_sessions
                         (session_id_hash, admin_id, expires_at)
                     VALUES (:session_hash, :admin_id, :expires_at)
                 """),
@@ -169,7 +171,7 @@ def admin_login(data: AdminLoginRequest, response: Response):
 
             connection.execute(
                 text("""
-                    UPDATE ADMIN_TABLE
+                    UPDATE admin_table
                     SET last_login = UTC_TIMESTAMP(6)
                     WHERE admin_id = :admin_id
                 """),
@@ -219,7 +221,7 @@ def admin_logout(request: Request, response: Response):
             with engine.begin() as connection:
                 connection.execute(
                     text("""
-                        UPDATE ADMIN_SESSIONS
+                        UPDATE admin_sessions
                         SET revoked_at = UTC_TIMESTAMP(6)
                         WHERE session_id_hash = :session_hash
                           AND revoked_at IS NULL
@@ -243,6 +245,57 @@ def admin_logout(request: Request, response: Response):
     return {"message": "Admin logged out successfully"}
 
 
+class AdminCreateUserRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=50, pattern=r"^[a-zA-Z0-9_.-]+$")
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+
+
+@admin_router.post("/users", status_code=201)
+def admin_create_user(data: AdminCreateUserRequest, request: Request):
+    require_admin(request)
+    username = data.username.strip()
+    email = str(data.email).strip().lower()
+
+    if not username or not email:
+        raise HTTPException(status_code=422, detail="Username and email are required")
+
+    password_hash = admin_password_hasher.hash(data.password)
+
+    try:
+        with engine.begin() as connection:
+            result = connection.execute(
+                text("""
+                    INSERT INTO user_table (username, email, password_hash, is_active)
+                    VALUES (:username, :email, :password_hash, TRUE)
+                """),
+                {
+                    "username": username,
+                    "email": email,
+                    "password_hash": password_hash,
+                },
+            )
+            user_id = result.lastrowid
+
+        return {
+            "message": "User account created successfully",
+            "user": {
+                "user_id": user_id,
+                "username": username,
+                "email": email,
+            },
+        }
+
+    except IntegrityError:
+        raise HTTPException(
+            status_code=409,
+            detail="Username or email is already registered",
+        )
+    except SQLAlchemyError as exc:
+        logger.exception("Database error creating user account: %s", exc)
+        raise HTTPException(status_code=503, detail="Database service unavailable") from exc
+
+
 @admin_router.get("/users")
 def admin_list_users(request: Request):
     require_admin(request)
@@ -260,12 +313,12 @@ def admin_list_users(request: Request):
                         u.is_active,
                         CASE WHEN EXISTS (
                             SELECT 1
-                            FROM USER_SESSIONS s
+                            FROM user_sessions s
                             WHERE s.user_id = u.user_id
                               AND s.expires_at > UTC_TIMESTAMP(6)
                               AND s.revoked_at IS NULL
                         ) THEN TRUE ELSE FALSE END AS active
-                    FROM USER_TABLE u
+                    FROM user_table u
                     ORDER BY u.created_at DESC
                 """)
             ).mappings().all()
@@ -300,7 +353,7 @@ def admin_get_user_projects(user_id: int, request: Request):
             user = connection.execute(
                 text("""
                     SELECT user_id
-                    FROM USER_TABLE
+                    FROM user_table
                     WHERE user_id = :user_id
                 """),
                 {"user_id": user_id},
@@ -337,12 +390,12 @@ def admin_get_user_projects(user_id: int, request: Request):
                             ELSE d.status
                         END AS dataset_status
 
-                    FROM ADMIN_PROJECT_ASSIGNMENT_TABLE a
+                    FROM admin_project_assignment_table a
 
-                    INNER JOIN ADMIN_PROJECT_TABLE p
+                    INNER JOIN admin_project_table p
                         ON p.admin_project_id = a.admin_project_id
 
-                    LEFT JOIN ADMIN_DATASET_TABLE d
+                    LEFT JOIN admin_dataset_table d
                         ON d.admin_project_id = p.admin_project_id
 
                     WHERE a.user_id = :user_id
@@ -414,13 +467,13 @@ def admin_stats(request: Request):
                         ), 0) AS enabled_users,
                         (
                             SELECT COUNT(DISTINCT s.user_id)
-                            FROM USER_SESSIONS s
-                            JOIN USER_TABLE u ON u.user_id = s.user_id
+                            FROM user_sessions s
+                            JOIN user_table u ON u.user_id = s.user_id
                             WHERE s.expires_at > UTC_TIMESTAMP(6)
                               AND s.revoked_at IS NULL
                               AND u.is_active = TRUE
                         ) AS active_users
-                    FROM USER_TABLE
+                    FROM user_table
                 """)
             ).mappings().first()
 
@@ -451,7 +504,7 @@ def admin_disable_user(user_id: int, request: Request):
             user = connection.execute(
                 text("""
                     SELECT user_id, username
-                    FROM USER_TABLE
+                    FROM user_table
                     WHERE user_id = :user_id
                 """),
                 {"user_id": user_id},
@@ -462,7 +515,7 @@ def admin_disable_user(user_id: int, request: Request):
 
             connection.execute(
                 text("""
-                    UPDATE USER_TABLE
+                    UPDATE user_table
                     SET is_active = FALSE
                     WHERE user_id = :user_id
                 """),
@@ -471,7 +524,7 @@ def admin_disable_user(user_id: int, request: Request):
 
             connection.execute(
                 text("""
-                    UPDATE USER_SESSIONS
+                    UPDATE user_sessions
                     SET revoked_at = UTC_TIMESTAMP(6)
                     WHERE user_id = :user_id
                       AND revoked_at IS NULL
@@ -641,29 +694,29 @@ def sync_admin_project_images(
     replace: bool = False,
 ):
     """
-    Synchronize Google Drive images into ADMIN_PROJECT_IMAGE_TABLE.
+    Synchronize Google Drive images into admin_project_image_table.
     """
 
     if replace:
        
         connection.execute(text("""
-            DELETE FROM ADMIN_PROJECT_ASSIGNMENT_TABLE
+            DELETE FROM admin_project_assignment_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id})
 
         connection.execute(text("""
-            DELETE FROM ADMIN_ANNOTATION_SESSION_TABLE
+            DELETE FROM admin_annotation_session_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id})
 
         connection.execute(text("""
-            DELETE FROM ADMIN_PROJECT_IMAGE_TABLE
+            DELETE FROM admin_project_image_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id})
 
     existing = connection.execute(text("""
         SELECT drive_file_id
-        FROM ADMIN_PROJECT_IMAGE_TABLE
+        FROM admin_project_image_table
         WHERE admin_project_id = :project_id
     """), {"project_id": project_id}).all()
 
@@ -671,7 +724,7 @@ def sync_admin_project_images(
 
     last_sequence = connection.execute(text("""
         SELECT COALESCE(MAX(sequence_no), 0)
-        FROM ADMIN_PROJECT_IMAGE_TABLE
+        FROM admin_project_image_table
         WHERE admin_project_id = :project_id
     """), {"project_id": project_id}).scalar() or 0
 
@@ -701,7 +754,7 @@ def sync_admin_project_images(
             )
 
         connection.execute(text("""
-            INSERT INTO ADMIN_PROJECT_IMAGE_TABLE (
+            INSERT INTO admin_project_image_table (
                 admin_project_id,
                 admin_dataset_id,
                 drive_file_id,
@@ -729,7 +782,7 @@ def sync_admin_project_images(
 
     actual_count = connection.execute(text("""
         SELECT COUNT(*)
-        FROM ADMIN_PROJECT_IMAGE_TABLE
+        FROM admin_project_image_table
         WHERE admin_project_id = :project_id
     """), {"project_id": project_id}).scalar() or 0
 
@@ -743,19 +796,15 @@ async def admin_create_project_with_dataset(
     class_name: Annotated[str, Form()],
     upload_type: Annotated[str, Form()],
     files: Annotated[list[UploadFile], File()],
+    project_classes: Annotated[str | None, Form()] = None,
 ):
     from app.api.routes.admin import require_admin
 
     admin = require_admin(request)
     admin_id = int(admin["admin_id"])
     project_name = project_name.strip()
-    class_name = class_name.strip().lower()
-
-    if not project_name:
-        raise HTTPException(status_code=400, detail="Project name cannot be blank.")
-    if project_type not in ALLOWED_PROJECT_TYPES:
-        raise HTTPException(status_code=400, detail="Invalid project type.")
-    if class_name not in CLASS_NAMES:
+    class_name = safe_name((class_name or "plates").strip().lower()) or "plates"
+    if not class_name:
         raise HTTPException(status_code=400, detail="Invalid annotation class.")
     if upload_type not in ALLOWED_UPLOAD_TYPES:
         raise HTTPException(status_code=400, detail="Invalid upload type.")
@@ -763,6 +812,31 @@ async def admin_create_project_with_dataset(
         raise HTTPException(status_code=400, detail=f"Choose between 1 and {MAX_FILES} files.")
     if upload_type in {"zip", "single_file"} and len(files) != 1:
         raise HTTPException(status_code=400, detail="Choose exactly one file.")
+
+    # Parse and normalize project classes (for multiple class indices)
+    parsed_classes = []
+    if project_classes:
+        try:
+            raw_classes = json.loads(project_classes)
+            if isinstance(raw_classes, list):
+                for idx, c in enumerate(raw_classes):
+                    if isinstance(c, dict) and c.get("class_name"):
+                        c_name = str(c["class_name"]).strip()
+                        c_idx = int(c.get("class_index", idx))
+                        parsed_classes.append({
+                            "class_id": c_idx,
+                            "class_name": c_name,
+                            "class_index": c_idx,
+                        })
+        except Exception:
+            pass
+    if not parsed_classes:
+        parsed_classes = [{
+            "class_id": 0,
+            "class_name": class_name,
+            "class_index": 0,
+        }]
+    parsed_project_classes_json = json.dumps(parsed_classes)
 
     raw_files = []
     total_bytes = 0
@@ -782,22 +856,23 @@ async def admin_create_project_with_dataset(
     try:
         with engine.begin() as connection:
             result = connection.execute(text("""
-                INSERT INTO ADMIN_PROJECT_TABLE
+                INSERT INTO admin_project_table
                     (project_code, created_by_admin_id, project_name,
-                     project_type, class_type, total_images, status)
-                VALUES (:code, :admin_id, :name, :type, :class_name, 0, 'created')
+                     project_type, class_type, total_images, status, project_classes)
+                VALUES (:code, :admin_id, :name, :type, :class_name, 0, 'created', :project_classes)
             """), {
                 "code": f"TEMP_{uuid.uuid4().hex}",
                 "admin_id": admin_id,
                 "name": project_name,
                 "type": project_type,
                 "class_name": class_name,
+                "project_classes": parsed_project_classes_json,
             })
             project_id = int(result.lastrowid)
             project_code = f"AP{project_id}"
             dataset_code = f"{project_code}_DS1"
             connection.execute(text("""
-                UPDATE ADMIN_PROJECT_TABLE
+                UPDATE admin_project_table
                 SET project_code = :code
                 WHERE admin_project_id = :project_id
             """), {"code": project_code, "project_id": project_id})
@@ -820,7 +895,7 @@ async def admin_create_project_with_dataset(
         storage_path = f"Google Drive folder ID: {project_folder_id}"
         with engine.begin() as connection:
             connection.execute(text("""
-                INSERT INTO ADMIN_DATASET_TABLE
+                INSERT INTO admin_dataset_table
                     (admin_project_id, dataset_code, dataset_name, upload_type,
                      storage_path, original_filename, file_count, storage_bytes, status)
                 VALUES (:project_id, :dataset_code, :dataset_name, :upload_type,
@@ -836,7 +911,7 @@ async def admin_create_project_with_dataset(
                 "storage_bytes": stored_bytes,
             })
             connection.execute(text("""
-                UPDATE ADMIN_PROJECT_TABLE
+                UPDATE admin_project_table
                 SET total_images = :count, storage_path = :storage_path,
                     status = 'ready_for_annotation'
                 WHERE admin_project_id = :project_id
@@ -862,7 +937,7 @@ async def admin_create_project_with_dataset(
             try:
                 with engine.begin() as connection:
                     connection.execute(text("""
-                        UPDATE ADMIN_PROJECT_TABLE SET status = 'created'
+                        UPDATE admin_project_table SET status = 'created'
                         WHERE admin_project_id = :project_id
                     """), {"project_id": project_id})
             except Exception:
@@ -886,8 +961,8 @@ def admin_list_projects(request: Request):
                    d.file_count, d.storage_bytes,
                    d.status AS dataset_table_status,
                    CASE WHEN d.status = 'ready' THEN 'ready' ELSE d.status END AS dataset_status
-            FROM ADMIN_PROJECT_TABLE p
-            LEFT JOIN ADMIN_DATASET_TABLE d ON d.admin_project_id = p.admin_project_id
+            FROM admin_project_table p
+            LEFT JOIN admin_dataset_table d ON d.admin_project_id = p.admin_project_id
             ORDER BY p.created_at DESC
         """)).mappings().all()
     result = []
@@ -902,11 +977,11 @@ def admin_list_projects(request: Request):
 def _admin_get_project_and_dataset(connection, project_id: int):
     project = connection.execute(text("""
         SELECT admin_project_id, project_name, storage_path
-        FROM ADMIN_PROJECT_TABLE WHERE admin_project_id = :project_id
+        FROM admin_project_table WHERE admin_project_id = :project_id
     """), {"project_id": project_id}).mappings().first()
     dataset = connection.execute(text("""
         SELECT admin_dataset_id, file_count, storage_bytes, storage_path
-        FROM ADMIN_DATASET_TABLE
+        FROM admin_dataset_table
         WHERE admin_project_id = :project_id
         ORDER BY admin_dataset_id DESC LIMIT 1
     """), {"project_id": project_id}).mappings().first()
@@ -1113,7 +1188,7 @@ async def admin_replace_dataset(
             connection.execute(
                 text("""
                     SELECT admin_project_id
-                    FROM ADMIN_PROJECT_TABLE
+                    FROM admin_project_table
                     WHERE admin_project_id = :project_id
                     FOR UPDATE
                 """),
@@ -1123,8 +1198,8 @@ async def admin_replace_dataset(
             connection.execute(
                 text("""
                     DELETE ia
-                    FROM ADMIN_IMAGE_ANNOTATION_TABLE ia
-                    INNER JOIN ADMIN_ANNOTATION_IMAGE_TABLE ai
+                    FROM admin_image_annotation_table ia
+                    INNER JOIN admin_annotation_image_table ai
                         ON ai.admin_annotation_image_id =
                            ia.admin_annotation_image_id
                     WHERE ai.admin_project_id = :project_id
@@ -1134,7 +1209,7 @@ async def admin_replace_dataset(
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_ANNOTATION_SESSION_TABLE
+                    DELETE FROM admin_annotation_session_table
                     WHERE admin_project_id = :project_id
                 """),
                 {"project_id": project_id}
@@ -1142,7 +1217,7 @@ async def admin_replace_dataset(
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_ANNOTATION_IMAGE_TABLE
+                    DELETE FROM admin_annotation_image_table
                     WHERE admin_project_id = :project_id
                 """),
                 {"project_id": project_id}
@@ -1150,7 +1225,7 @@ async def admin_replace_dataset(
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_PROJECT_ASSIGNMENT_TABLE
+                    DELETE FROM admin_project_assignment_table
                     WHERE admin_project_id = :project_id
                 """),
                 {"project_id": project_id}
@@ -1158,7 +1233,7 @@ async def admin_replace_dataset(
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_PROJECT_IMAGE_TABLE
+                    DELETE FROM admin_project_image_table
                     WHERE admin_project_id = :project_id
                 """),
                 {"project_id": project_id}
@@ -1170,7 +1245,7 @@ async def admin_replace_dataset(
             ):
                 connection.execute(
                     text("""
-                        INSERT INTO ADMIN_PROJECT_IMAGE_TABLE
+                        INSERT INTO admin_project_image_table
                         (
                             admin_project_id,
                             admin_dataset_id,
@@ -1200,7 +1275,7 @@ async def admin_replace_dataset(
 
             connection.execute(
                 text("""
-                    UPDATE ADMIN_DATASET_TABLE
+                    UPDATE admin_dataset_table
                     SET upload_type = :upload_type,
                         original_filename = :filename,
                         file_count = :count,
@@ -1219,7 +1294,7 @@ async def admin_replace_dataset(
 
             connection.execute(
                 text("""
-                    UPDATE ADMIN_PROJECT_TABLE
+                    UPDATE admin_project_table
                     SET total_images = :count,
                         status = 'ready_for_annotation'
                     WHERE admin_project_id = :project_id
@@ -1417,7 +1492,7 @@ async def admin_add_on_dataset(
             connection.execute(
                 text("""
                     SELECT admin_project_id
-                    FROM ADMIN_PROJECT_TABLE
+                    FROM admin_project_table
                     WHERE admin_project_id = :project_id
                     FOR UPDATE
                 """),
@@ -1427,7 +1502,7 @@ async def admin_add_on_dataset(
             existing_rows = connection.execute(
                 text("""
                     SELECT drive_file_id, sequence_no
-                    FROM ADMIN_PROJECT_IMAGE_TABLE
+                    FROM admin_project_image_table
                     WHERE admin_project_id = :project_id
                 """),
                 {"project_id": project_id}
@@ -1453,7 +1528,7 @@ async def admin_add_on_dataset(
 
                 connection.execute(
                     text("""
-                        INSERT INTO ADMIN_PROJECT_IMAGE_TABLE
+                        INSERT INTO admin_project_image_table
                         (
                             admin_project_id,
                             admin_dataset_id,
@@ -1486,7 +1561,7 @@ async def admin_add_on_dataset(
             actual_count = connection.execute(
                 text("""
                     SELECT COUNT(*)
-                    FROM ADMIN_PROJECT_IMAGE_TABLE
+                    FROM admin_project_image_table
                     WHERE admin_project_id = :project_id
                 """),
                 {"project_id": project_id}
@@ -1494,7 +1569,7 @@ async def admin_add_on_dataset(
 
             connection.execute(
                 text("""
-                    UPDATE ADMIN_DATASET_TABLE
+                    UPDATE admin_dataset_table
                     SET file_count = :count,
                         storage_bytes = storage_bytes + :added_bytes,
                         status = 'ready'
@@ -1509,7 +1584,7 @@ async def admin_add_on_dataset(
 
             connection.execute(
                 text("""
-                    UPDATE ADMIN_PROJECT_TABLE
+                    UPDATE admin_project_table
                     SET total_images = :count
                     WHERE admin_project_id = :project_id
                 """),
@@ -1570,7 +1645,7 @@ def admin_delete_project(project_id: int, request: Request):
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_IMAGE_ANNOTATION_TABLE
+                    DELETE FROM admin_image_annotation_table
                     WHERE admin_project_id = :id
                 """),
                 {"id": project_id}
@@ -1578,7 +1653,7 @@ def admin_delete_project(project_id: int, request: Request):
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_ANNOTATION_SESSION_TABLE
+                    DELETE FROM admin_annotation_session_table
                     WHERE admin_project_id = :id
                 """),
                 {"id": project_id}
@@ -1587,7 +1662,7 @@ def admin_delete_project(project_id: int, request: Request):
             # Delete per-image assignments
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_ANNOTATION_IMAGE_TABLE
+                    DELETE FROM admin_annotation_image_table
                     WHERE admin_project_id = :id
                 """),
                 {"id": project_id}
@@ -1595,7 +1670,7 @@ def admin_delete_project(project_id: int, request: Request):
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_PROJECT_ASSIGNMENT_TABLE
+                    DELETE FROM admin_project_assignment_table
                     WHERE admin_project_id = :id
                 """),
                 {"id": project_id}
@@ -1603,7 +1678,7 @@ def admin_delete_project(project_id: int, request: Request):
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_PROJECT_IMAGE_TABLE
+                    DELETE FROM admin_project_image_table
                     WHERE admin_project_id = :id
                 """),
                 {"id": project_id}
@@ -1611,14 +1686,14 @@ def admin_delete_project(project_id: int, request: Request):
 
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_DATASET_TABLE
+                    DELETE FROM admin_dataset_table
                     WHERE admin_project_id = :id
                 """),
                 {"id": project_id}
             )
             connection.execute(
                 text("""
-                    DELETE FROM ADMIN_PROJECT_TABLE
+                    DELETE FROM admin_project_table
                     WHERE admin_project_id = :id
                 """),
                 {"id": project_id}
@@ -1680,7 +1755,7 @@ def release_unannotated_images(
                     user_id,
                     status,
                     released_count
-                FROM ADMIN_PROJECT_ASSIGNMENT_TABLE
+                FROM admin_project_assignment_table
                 WHERE assignment_id = :assignment_id
                   AND admin_project_id = :project_id
                 FOR UPDATE
@@ -1706,14 +1781,14 @@ def release_unannotated_images(
         releasable = connection.execute(
             text("""
                 SELECT aai.admin_annotation_image_id
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE aai
+                FROM admin_annotation_image_table aai
                 WHERE aai.assignment_id = :assignment_id
                   AND aai.admin_project_id = :project_id
                   AND aai.user_id = :user_id
                   AND aai.status IN ('pending', 'in_progress')
                   AND NOT EXISTS (
                       SELECT 1
-                      FROM ADMIN_IMAGE_ANNOTATION_TABLE ia
+                      FROM admin_image_annotation_table ia
                       WHERE ia.admin_annotation_image_id =
                             aai.admin_annotation_image_id
                   )
@@ -1737,7 +1812,7 @@ def release_unannotated_images(
             }
         connection.execute(
             text("""
-                DELETE FROM ADMIN_ANNOTATION_IMAGE_TABLE
+                DELETE FROM admin_annotation_image_table
                 WHERE admin_project_id = :project_id
                   AND assignment_id = :assignment_id
                   AND user_id = :user_id
@@ -1756,7 +1831,7 @@ def release_unannotated_images(
         remaining = connection.execute(
             text("""
                 SELECT COUNT(*)
-                FROM ADMIN_ANNOTATION_IMAGE_TABLE
+                FROM admin_annotation_image_table
                 WHERE assignment_id = :assignment_id
                   AND admin_project_id = :project_id
                   AND user_id = :user_id
@@ -1773,7 +1848,7 @@ def release_unannotated_images(
 
         connection.execute(
             text("""
-                UPDATE ADMIN_PROJECT_ASSIGNMENT_TABLE
+                UPDATE admin_project_assignment_table
                 SET
                     released_count = COALESCE(released_count, 0) + :released_count,
                     status = :status
@@ -1795,3 +1870,498 @@ def release_unannotated_images(
         "released_count": len(released_ids),
         "status": new_status,
     }
+
+# =====================================================================
+# PROJECT IMAGES LISTING FOR SELECTIVE REPLACEMENT
+# =====================================================================
+@admin_router.get("/projects/{project_id}/images")
+async def admin_get_project_images(
+    project_id: int,
+    request: Request,
+):
+    require_admin(request)
+
+    with engine.connect() as connection:
+        project = connection.execute(
+            text("""
+                SELECT admin_project_id, project_name, class_type, total_images
+                FROM admin_project_table
+                WHERE admin_project_id = :project_id
+            """),
+            {"project_id": project_id},
+        ).mappings().first()
+
+        if not project:
+            raise HTTPException(status_code=404, detail="Admin project not found.")
+
+        rows = connection.execute(
+            text("""
+                SELECT
+                    image_id,
+                    drive_file_id,
+                    filename,
+                    sequence_no
+                FROM admin_project_image_table
+                WHERE admin_project_id = :project_id
+                ORDER BY sequence_no ASC, image_id ASC
+            """),
+            {"project_id": project_id},
+        ).mappings().all()
+
+    return {
+        "project_id": project_id,
+        "project_name": project["project_name"],
+        "total_images": len(rows),
+        "images": [
+            {
+                "image_id": int(r["image_id"]),
+                "drive_file_id": str(r["drive_file_id"]),
+                "filename": str(r["filename"]),
+                "sequence_no": int(r["sequence_no"]),
+            }
+            for r in rows
+        ],
+    }
+
+
+# =====================================================================
+# SELECTIVE DATASET REPLACEMENT
+# =====================================================================
+@admin_router.post("/projects/{project_id}/replace-selective")
+async def admin_replace_selective(
+    project_id: int,
+    request: Request,
+    selected_image_ids: Annotated[str, Form()],
+    upload_type: Annotated[str, Form()],
+    files: Annotated[list[UploadFile], File()],
+):
+    import json
+    from app.services.drive_storage import safe_name
+    require_admin(request)
+
+    try:
+        raw_ids = json.loads(selected_image_ids)
+        if not isinstance(raw_ids, list):
+            raise ValueError()
+        image_ids = [int(i) for i in raw_ids if str(i).strip()]
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid selected_image_ids format. Expected JSON array of IDs.",
+        )
+
+    if not image_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="Please select at least one image to replace.",
+        )
+
+    if upload_type not in ALLOWED_UPLOAD_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid upload type.")
+
+    if not files:
+        raise HTTPException(status_code=400, detail="No replacement image files selected.")
+
+    raw_files = []
+    total_bytes = 0
+    for uploaded in files:
+        file_content = await uploaded.read()
+        await uploaded.close()
+        total_bytes += len(file_content)
+        if total_bytes > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Upload exceeds 500 MB limit.")
+        raw_files.append((uploaded.filename or "", file_content))
+
+    prepared = prepare_uploaded_files(upload_type, raw_files)
+    if not prepared:
+        raise HTTPException(
+            status_code=400,
+            detail="No valid image files found in the replacement upload.",
+        )
+
+    with engine.connect() as connection:
+        project, dataset = _admin_get_project_and_dataset(connection, project_id)
+
+    if not project or not dataset:
+        raise HTTPException(status_code=404, detail="Admin project or dataset not found.")
+
+    prefix = "Google Drive folder ID: "
+    old_path = (project["storage_path"] or dataset["storage_path"] or "").strip()
+    if not old_path.startswith(prefix):
+        raise HTTPException(status_code=409, detail="Project has no recognized Drive folder.")
+    root_id = old_path[len(prefix):].strip()
+
+    service = get_drive_service()
+    images_id, _ = create_project_dataset_folders(service, root_id)
+
+    # 1. Fetch drive_file_ids for selected images
+    with engine.connect() as connection:
+        selected_rows = connection.execute(
+            text("""
+                SELECT image_id, drive_file_id, filename
+                FROM admin_project_image_table
+                WHERE admin_project_id = :project_id
+                  AND image_id IN :image_ids
+            """).bindparams(bindparam("image_ids", expanding=True)),
+            {"project_id": project_id, "image_ids": image_ids},
+        ).mappings().all()
+
+    # Trash selected files in Drive (best-effort)
+    for r in selected_rows:
+        try:
+            service.files().update(
+                fileId=r["drive_file_id"],
+                body={"trashed": True},
+            ).execute()
+        except Exception as e:
+            logger.warning("Could not trash Drive file %s: %s", r["drive_file_id"], e)
+
+    # 2. Delete selected images from database
+    with engine.begin() as connection:
+        connection.execute(
+            text("""
+                DELETE FROM admin_image_annotation_table
+                WHERE admin_project_id = :project_id
+                  AND image_id IN :image_ids
+            """).bindparams(bindparam("image_ids", expanding=True)),
+            {"project_id": project_id, "image_ids": image_ids},
+        )
+        connection.execute(
+            text("""
+                DELETE FROM admin_annotation_image_table
+                WHERE admin_project_id = :project_id
+                  AND image_id IN :image_ids
+            """).bindparams(bindparam("image_ids", expanding=True)),
+            {"project_id": project_id, "image_ids": image_ids},
+        )
+        connection.execute(
+            text("""
+                DELETE FROM admin_project_image_table
+                WHERE admin_project_id = :project_id
+                  AND image_id IN :image_ids
+            """).bindparams(bindparam("image_ids", expanding=True)),
+            {"project_id": project_id, "image_ids": image_ids},
+        )
+
+        # 3. Upload new replacement files to Drive and insert into DB
+        last_seq = connection.execute(
+            text("""
+                SELECT COALESCE(MAX(sequence_no), 0)
+                FROM admin_project_image_table
+                WHERE admin_project_id = :project_id
+            """),
+            {"project_id": project_id},
+        ).scalar() or 0
+        next_seq = int(last_seq) + 1
+
+        for relative_name, file_content in prepared:
+            path = PurePosixPath(relative_name)
+            parent_id = images_id
+            for folder_part in path.parts[:-1]:
+                parent_id = find_or_create_folder(service, folder_part, parent_id)
+            new_file_id = upload_bytes(service, path.name, file_content, parent_id)
+
+            connection.execute(
+                text("""
+                    INSERT INTO admin_project_image_table (
+                        admin_project_id,
+                        admin_dataset_id,
+                        drive_file_id,
+                        filename,
+                        sequence_no
+                    ) VALUES (
+                        :project_id,
+                        :dataset_id,
+                        :drive_file_id,
+                        :filename,
+                        :sequence_no
+                    )
+                """),
+                {
+                    "project_id": project_id,
+                    "dataset_id": dataset["admin_dataset_id"],
+                    "drive_file_id": new_file_id,
+                    "filename": path.name,
+                    "sequence_no": next_seq,
+                },
+            )
+            next_seq += 1
+
+        # 4. Update total images count
+        actual_count = connection.execute(
+            text("""
+                SELECT COUNT(*)
+                FROM admin_project_image_table
+                WHERE admin_project_id = :project_id
+            """),
+            {"project_id": project_id},
+        ).scalar() or 0
+
+        connection.execute(
+            text("""
+                UPDATE admin_project_table
+                SET total_images = :actual_count,
+                    status = 'ready_for_annotation'
+                WHERE admin_project_id = :project_id
+            """),
+            {"actual_count": actual_count, "project_id": project_id},
+        )
+        connection.execute(
+            text("""
+                UPDATE admin_dataset_table
+                SET file_count = :actual_count
+                WHERE admin_dataset_id = :dataset_id
+            """),
+            {"actual_count": actual_count, "dataset_id": dataset["admin_dataset_id"]},
+        )
+
+    return {
+        "message": f"Successfully replaced {len(selected_rows)} images with {len(prepared)} new images.",
+        "deleted_count": len(selected_rows),
+        "added_count": len(prepared),
+        "total_images": int(actual_count),
+    }
+
+
+# =====================================================================
+# MOVE TO FINAL (ADMIN ONLY)
+# =====================================================================
+@admin_router.post("/projects/{project_id}/move-to-final")
+async def admin_move_to_final(
+    project_id: int,
+    request: Request,
+    user_id: int | None = None,
+):
+    import json
+    from collections import defaultdict
+    from PIL import Image
+    from io import BytesIO
+    from pathlib import Path
+    from app.services.drive_storage import safe_name, upload_bytes
+    from app.services.annotation_storage import get_project_image, save_yolo_label, _find_file_in_folder
+    from app.api.routes.annotation import build_yolo_label
+
+    require_admin(request)
+
+    with engine.connect() as connection:
+        project = connection.execute(
+            text("""
+                SELECT admin_project_id, project_name, class_type, storage_path, project_classes
+                FROM admin_project_table
+                WHERE admin_project_id = :project_id
+            """),
+            {"project_id": project_id},
+        ).mappings().first()
+
+    if not project:
+        raise HTTPException(status_code=404, detail="Admin project not found.")
+
+    class_name = safe_name((project["class_type"] or "plates").strip().lower()) or "plates"
+    project_name = safe_name(project["project_name"])
+
+    # Build classes_by_id mapping from project_classes
+    classes_by_id = {}
+    if project.get("project_classes"):
+        try:
+            p_classes = json.loads(project["project_classes"]) if isinstance(project["project_classes"], str) else project["project_classes"]
+            for i, c in enumerate(p_classes):
+                cid = int(c.get("class_id", c.get("class_index", i)))
+                cidx = int(c.get("class_index", i))
+                classes_by_id[cid] = cidx
+        except Exception:
+            pass
+    if not classes_by_id:
+        classes_by_id = {0: 0}
+
+    # 1. Fetch images and saved annotations
+    query = """
+        SELECT
+            pi.image_id,
+            pi.drive_file_id,
+            pi.filename,
+            ia.shape_type,
+            ia.coordinates,
+            ia.class_id
+        FROM admin_project_image_table pi
+        JOIN admin_image_annotation_table ia
+          ON ia.image_id = pi.image_id
+         AND ia.admin_project_id = pi.admin_project_id
+    """
+    params = {"project_id": project_id}
+
+    if user_id is not None:
+        query += " WHERE pi.admin_project_id = :project_id AND ia.user_id = :user_id"
+        params["user_id"] = user_id
+    else:
+        query += " WHERE pi.admin_project_id = :project_id"
+
+    query += " ORDER BY pi.sequence_no, ia.admin_annotation_id"
+
+    with engine.connect() as connection:
+        rows = connection.execute(text(query), params).mappings().all()
+
+    if not rows:
+        raise HTTPException(
+            status_code=400,
+            detail="No saved annotations found for this project to move to final.",
+        )
+
+    # Group annotations by image
+    image_map = defaultdict(lambda: {"filename": "", "drive_file_id": "", "annotations": []})
+    for row in rows:
+        img_id = row["image_id"]
+        image_map[img_id]["filename"] = row["filename"]
+        image_map[img_id]["drive_file_id"] = row["drive_file_id"]
+        coords = row["coordinates"]
+        if isinstance(coords, str):
+            try:
+                coords = json.loads(coords)
+            except Exception:
+                coords = []
+        c_id = int(row["class_id"]) if row.get("class_id") is not None else 0
+        if c_id not in classes_by_id:
+            classes_by_id[c_id] = c_id
+        image_map[img_id]["annotations"].append({
+            "class_id": c_id,
+            "shape_type": row["shape_type"],
+            "coordinates": coords,
+        })
+
+    # 2. Authenticate Google Drive
+    service = get_drive_service()
+
+    # Find or create target class folder (e.g. plates or characters) under ROOT_FOLDER_ID
+    class_folder_id = find_or_create_folder(
+        service,
+        class_name,
+        ROOT_FOLDER_ID,
+    )
+
+    # Project folder: {project_id}_{project_name}
+    project_folder_name = f"{project_id}_{project_name}"
+    final_project_folder_id = find_or_create_folder(
+        service,
+        project_folder_name,
+        class_folder_id,
+    )
+
+    # Ensure labels and images folders exist
+    final_labels_folder_id = find_or_create_folder(
+        service,
+        "labels",
+        final_project_folder_id,
+    )
+    final_images_folder_id = find_or_create_folder(
+        service,
+        "images",
+        final_project_folder_id,
+    )
+
+    moved_count = 0
+    labeled_image_names = set()
+    labeled_stems = set()
+
+    for img_id, item in image_map.items():
+        if not item["annotations"]:
+            continue
+
+        filename = item["filename"]
+        drive_file_id = item["drive_file_id"]
+
+        image_bytes = b""
+        mime_type = "image/jpeg"
+        try:
+            image_bytes, mime_type = get_project_image(drive_file_id)
+            with Image.open(BytesIO(image_bytes)) as img:
+                width, height = img.size
+        except Exception:
+            width, height = 1920, 1080
+
+        label_text = build_yolo_label(
+            item["annotations"],
+            width,
+            height,
+            classes_by_id,
+        )
+
+        label_filename = f"{Path(filename).stem}.txt"
+
+        if label_text.strip():
+            save_yolo_label(
+                final_labels_folder_id,
+                filename,
+                label_text,
+            )
+
+            # Copy / store corresponding image into final images folder
+            image_ext = Path(filename).suffix
+            image_target_name = filename if image_ext else f"{Path(filename).stem}.jpg"
+            existing_img_id = _find_file_in_folder(service, image_target_name, final_images_folder_id)
+            if not existing_img_id:
+                try:
+                    service.files().copy(
+                        fileId=drive_file_id,
+                        body={
+                            "name": image_target_name,
+                            "parents": [final_images_folder_id],
+                        },
+                        fields="id,name",
+                    ).execute()
+                except Exception:
+                    if image_bytes:
+                        upload_bytes(
+                            service,
+                            image_target_name,
+                            image_bytes,
+                            final_images_folder_id,
+                            mime_type or "image/jpeg",
+                        )
+
+            labeled_image_names.add(image_target_name)
+            labeled_stems.add(Path(filename).stem)
+            moved_count += 1
+
+    # Ensure ONLY images that have a corresponding label exist in final_images_folder_id
+    try:
+        final_images_list = service.files().list(
+            q=f"'{final_images_folder_id}' in parents and trashed = false",
+            spaces="drive",
+            pageSize=1000,
+            fields="files(id,name)",
+        ).execute().get("files", [])
+
+        for f_item in final_images_list:
+            f_name = f_item.get("name", "")
+            f_stem = Path(f_name).stem
+            if f_name not in labeled_image_names and f_stem not in labeled_stems:
+                try:
+                    service.files().delete(fileId=f_item["id"]).execute()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    return {
+        "message": f"Successfully moved {moved_count} dataset items (images and labels) to final folder.",
+        "count": moved_count,
+        "folder": f"{class_name}/{project_folder_name}",
+    }
+
+
+@admin_router.get("/projects/{project_id}/images/{drive_file_id}/content")
+async def admin_get_project_image_content(
+    project_id: int,
+    drive_file_id: str,
+    request: Request,
+):
+    require_admin(request)
+    from app.services.annotation_storage import get_project_image
+    try:
+        content, mime_type = get_project_image(drive_file_id)
+        return Response(
+            content=content,
+            media_type=mime_type,
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Could not retrieve image from Google Drive.") from exc

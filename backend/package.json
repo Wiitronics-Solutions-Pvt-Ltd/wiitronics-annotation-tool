@@ -1,0 +1,9 @@
+{
+  "name": "wiitronics-backend-mailer",
+  "version": "1.0.0",
+  "description": "Nodemailer service for Wiitronics Workspace",
+  "private": true,
+  "dependencies": {
+    "nodemailer": "^6.9.16"
+  }
+}

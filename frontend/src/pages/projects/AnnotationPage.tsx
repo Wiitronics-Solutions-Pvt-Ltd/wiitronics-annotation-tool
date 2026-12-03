@@ -2,8 +2,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Image as ImageIcon, Tags } from 'lucide-react'
 import './ProjectUpload.css'
-
-const API_BASE = 'http://localhost:8000'
+import { API_BASE } from '../../config/api'
 
 interface AnnotationPageProps {
   projectId: number

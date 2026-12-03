@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react'
 import AdminLoginPage from './AdminLoginPage'
 import AdminWorkspace from './AdminWorkspace'
 import WorkspacePage from '../projects/WorkspacePage'
-
-const API_BASE = 'http://localhost:8000'
+import { handleApiResponse } from '../../utils/apiError'
+import { API_BASE } from '../../config/api'
 
 interface AdminAccount {
   admin_id: number
@@ -61,19 +61,18 @@ export default function AdminPortal() {
       body: JSON.stringify({ username, password }),
     })
 
-    const result = await response.json().catch(() => ({}))
-
-    if (!response.ok) {
-      throw new Error(result.detail || 'Admin login failed.')
-    }
+    await handleApiResponse(response, 'Admin login failed.')
 
     const verifyResponse = await fetch(`${API_BASE}/admin/auth/me`, {
       credentials: 'include',
     })
 
-    const verifyResult = await verifyResponse.json().catch(() => ({}))
+    const verifyResult = await handleApiResponse<{ admin?: AdminAccount }>(
+      verifyResponse,
+      'Admin session verification failed.'
+    )
 
-    if (!verifyResponse.ok || !verifyResult.admin) {
+    if (!verifyResult.admin) {
       throw new Error('Admin session verification failed.')
     }
 

@@ -5,11 +5,14 @@
 .env.*
 !.env.example
 backend/.env
+backend/.env.*
+!backend/.env.example
 
 # =====================================
 # SECRETS AND CREDENTIALS
 # =====================================
 backend/secrets/
+backend/app/secrets/
 
 # =====================================
 # PYTHON

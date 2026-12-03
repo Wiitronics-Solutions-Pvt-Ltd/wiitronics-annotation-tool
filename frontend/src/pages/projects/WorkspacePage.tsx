@@ -11,16 +11,17 @@ import {
   Search,
   Sparkles,
   Target,
-  Trash2,
+
   Upload,
 } from 'lucide-react'
 import AppSidebar, {
   type WorkspacePageName,
 } from '../../components/layout/AppSidebar'
 import ProjectsPage from './ProjectsPage'
+import { formatApiErrorMessage } from '../../utils/apiError'
 import AnnotationTool from '../annotation/AnnotationTool'
 import '../../styles/Workspace.css'
-const API_BASE = 'http://localhost:8000'
+import { API_BASE } from '../../config/api'
 type WorkspacePageProps = {
   userEmail: string
   onLogout: () => void | Promise<void>
@@ -266,12 +267,12 @@ export default function WorkspacePage({
   const [showProjectCreator, setShowProjectCreator] = useState(false)
   const [projectActionError, setProjectActionError] = useState('')
   const [actionProjectId, setActionProjectId] = useState<number | null>(null)
-  const [replaceTargetProjectId, setReplaceTargetProjectId] = useState<number | null>(null)
+  const [replaceTargetProjectId] = useState<number | null>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const zipInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
-  const [replaceModeProjectId, setReplaceModeProjectId] = useState<number | null>(null)
-const [datasetUploadMode, setDatasetUploadMode] =   useState<'replace' | 'add-on'>('replace')
+  const [, setReplaceModeProjectId] = useState<number | null>(null)
+const [datasetUploadMode] = useState<'replace' | 'add-on'>('replace')
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     try {
@@ -348,6 +349,7 @@ const response = await fetch(endpoint, {
   function openProject(projectId: number) {
     setSelectedProjectId(projectId)
   }
+  // @ts-ignore
   async function deleteProject(project: ApiProject) {
     if (adminMode || adminManagementMode) return
     setActionProjectId(project.project_id)
@@ -372,7 +374,7 @@ const response = await fetch(endpoint, {
       await loadProjects()
     } catch (error) {
       setProjectActionError(
-        error instanceof Error ? error.message : 'Could not delete project.',
+        formatApiErrorMessage(error, 'Could not delete project.'),
       )
     } finally {
       setActionProjectId(null)
@@ -533,6 +535,7 @@ await loadProjects()
   onBack={backToProjects}
   readOnly={adminMode}
   adminUserId={selectedUserId}
+  isAdmin={Boolean(adminMode || adminManagementMode || typeof selectedUserId === 'number')}
   projectSource={
     adminManagementMode || adminMode
       ? 'personal'
@@ -809,6 +812,10 @@ await loadProjects()
               <ProjectsPage
                 apiEndpoint={adminManagementMode ? '/admin/projects/' : '/projects/'}
                 showOpenProjectButton={!adminManagementMode}
+                onProjectCreated={() => {
+                  setShowProjectCreator(false)
+                  void loadProjects()
+                }}
                 onOpenProject={(projectId) => {
                   setShowProjectCreator(false)
                   setSelectedProjectId(projectId)
