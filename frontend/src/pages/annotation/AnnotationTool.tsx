@@ -30,6 +30,17 @@ interface AnnotationClass {
   class_index: number
 }
 
+interface UploadedModelClass {
+  class_index: number
+  class_name: string
+}
+
+interface UploadedCustomModel {
+  model_id: string
+  filename: string
+  classes: UploadedModelClass[]
+}
+
 interface Annotation {
   annotation_id?: number
   id?: string
@@ -180,11 +191,16 @@ export default function AnnotationTool({
   })
   const [aiEnabled, setAiEnabled] = useState(false)
   const [aiLoading, setAiLoading] = useState(false)
+  const [customModel, setCustomModel] = useState<UploadedCustomModel | null>(null)
+  const [modelUploading, setModelUploading] = useState(false)
   const [movingFinal, setMovingFinal] = useState(false)
   const [annotationsLoadedFor, setAnnotationsLoadedFor] = useState<string | null>(null)
 
   const aiRequestRef = useRef<AbortController | null>(null)
   const aiRunKeyRef = useRef<string | null>(null)
+  const modelInputRef = useRef<HTMLInputElement | null>(null)
+  const customModelRef = useRef<UploadedCustomModel | null>(null)
+  customModelRef.current = customModel
   const annotationsRef = useRef<Annotation[]>(annotations)
   annotationsRef.current = annotations
   const dirtyImageIdRef = useRef<string | null>(null)
@@ -349,8 +365,13 @@ export default function AnnotationTool({
 
       formData.append('file', blob, image.filename)
 
+      const activeModel = customModelRef.current
+      const detectUrl = activeModel
+        ? `${API}/annotations/${projectId}/ai-detect?model_id=${encodeURIComponent(activeModel.model_id)}`
+        : `${API}/annotations/${projectId}/ai-detect`
+
       const response = await fetch(
-        `${API}/annotations/${projectId}/ai-detect`,
+        detectUrl,
         {
           method: 'POST',
           credentials: 'include',
@@ -388,10 +409,8 @@ export default function AnnotationTool({
             return null
           }
 
-          const detectedClassName = String(
-            detection.class_name ?? '',
-          )
-            .trim()
+          const rawClassName = String(detection.class_name ?? '').trim()
+          const detectedClassName = rawClassName
             .toLowerCase()
             .replace(/[^a-z0-9]/g, '')
 
@@ -403,16 +422,34 @@ export default function AnnotationTool({
             'vehicleplate',
           ].includes(detectedClassName)
 
-          const targetClass =
-            classes.length === 1 && isPlateClass
+          const matchedProjectClass =
+            !activeModel && classes.length === 1 && isPlateClass
               ? classes[0]
               : classes.find(
                   item =>
-                    item.class_name.trim().toLowerCase() ===
-                    String(detection.class_name ?? '').trim().toLowerCase(),
+                    item.class_name.trim().toLowerCase().replace(/[^a-z0-9]/g, '') ===
+                    detectedClassName,
                 )
 
-          if (!targetClass) {
+          let targetClassId: number | null = matchedProjectClass
+            ? matchedProjectClass.class_id
+            : null
+
+          if (targetClassId === null && activeModel) {
+            const matchedModelClass = activeModel.classes.find(
+              item =>
+                item.class_name.trim().toLowerCase().replace(/[^a-z0-9]/g, '') ===
+                  detectedClassName ||
+                item.class_index === Number(detection.class_index),
+            )
+            targetClassId = matchedModelClass
+              ? matchedModelClass.class_index
+              : Number.isFinite(Number(detection.class_index))
+                ? Number(detection.class_index)
+                : 0
+          }
+
+          if (targetClassId === null) {
             return null
           }
 
@@ -427,7 +464,7 @@ export default function AnnotationTool({
 
           return {
             id: createAnnotationId(),
-            class_id: targetClass.class_id,
+            class_id: targetClassId,
             shape_type: 'rectangle',
             coordinates: [
               { x: x1, y: y1 },
@@ -449,7 +486,9 @@ export default function AnnotationTool({
         setMessage(
           data.detections.length
             ? 'AI returned detections, but none could be mapped to a project class.'
-            : 'No number plates detected. You can annotate this image manually.',
+            : activeModel
+              ? `No objects detected using ${activeModel.filename}. You can annotate manually.`
+              : 'No number plates detected. You can annotate this image manually.',
         )
         return
       }
@@ -504,7 +543,9 @@ export default function AnnotationTool({
       )
 
       setMessage(
-        `Added ${newPredictions.length} new plate(s). ${predictions.length - newPredictions.length} duplicate(s) skipped.`,
+        activeModel
+          ? `Added ${newPredictions.length} detection(s) with ${activeModel.filename}. ${predictions.length - newPredictions.length} duplicate(s) skipped.`
+          : `Added ${newPredictions.length} new plate(s). ${predictions.length - newPredictions.length} duplicate(s) skipped.`,
       )
     } catch (error) {
       if (
@@ -529,6 +570,116 @@ export default function AnnotationTool({
     }
   }
 
+  const handleCustomModelUpload = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || !canEdit) return
+
+    const lowerName = file.name.toLowerCase()
+    if (!lowerName.endsWith('.pt') && !lowerName.endsWith('.onnx')) {
+      setMessage('Unsupported model format. Please upload a .pt or .onnx file.')
+      return
+    }
+
+    setModelUploading(true)
+    setMessage(`Uploading ${file.name} and reading model classes...`)
+
+    try {
+      const formData = new FormData()
+      formData.append('file', file)
+
+      const response = await fetch(
+        `${API}/annotations/${projectId}/custom-model`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          body: formData,
+        },
+      )
+
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(data.detail || 'Could not load uploaded model')
+      }
+
+      const previousModel = customModelRef.current
+      if (previousModel && previousModel.model_id !== data.model_id) {
+        void fetch(
+          `${API}/annotations/${projectId}/custom-model/${encodeURIComponent(previousModel.model_id)}`,
+          { method: 'DELETE', credentials: 'include' },
+        ).catch(() => {})
+      }
+
+      const uploaded: UploadedCustomModel = {
+        model_id: String(data.model_id),
+        filename: String(data.filename || file.name),
+        classes: Array.isArray(data.classes) ? data.classes : [],
+      }
+
+      setCustomModel(uploaded)
+      aiRunKeyRef.current = null
+      setMessage(
+        `Loaded "${uploaded.filename}" (${uploaded.classes.length} class${uploaded.classes.length === 1 ? '' : 'es'}). Turn on AI Assist to predict or delete if wrong.`,
+      )
+    } catch (error) {
+      setMessage(
+        formatApiErrorMessage(error, 'Could not upload custom model'),
+      )
+    } finally {
+      setModelUploading(false)
+    }
+  }
+
+  const handleDeleteCustomModel = async () => {
+    const current = customModelRef.current
+    if (!current) return
+
+    if (aiRequestRef.current) {
+      aiRequestRef.current.abort()
+      aiRequestRef.current = null
+      setAiLoading(false)
+    }
+
+    setCustomModel(null)
+    aiRunKeyRef.current = null
+
+    if (!classes.some(c => c.class_id === activeClass)) {
+      setActiveClass(classes[0]?.class_id ?? 0)
+    }
+
+    setMessage('Uploaded model removed. Using project classes and default AI model.')
+
+    try {
+      await fetch(
+        `${API}/annotations/${projectId}/custom-model/${encodeURIComponent(current.model_id)}`,
+        {
+          method: 'DELETE',
+          credentials: 'include',
+        },
+      )
+    } catch {
+      // Best-effort cleanup on server
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      const current = customModelRef.current
+      if (current) {
+        void fetch(
+          `${API}/annotations/${projectId}/custom-model/${encodeURIComponent(current.model_id)}`,
+          {
+            method: 'DELETE',
+            credentials: 'include',
+            keepalive: true,
+          },
+        ).catch(() => {})
+      }
+    }
+  }, [projectId])
+
   const toggleAI = (enabled: boolean) => {
     if (!canEdit) return
     setAiEnabled(enabled)
@@ -544,6 +695,8 @@ export default function AnnotationTool({
 
     if (!activeImage) {
       setMessage('Select an image first.')
+    } else if (customModelRef.current) {
+      setMessage(`AI enabled. Running detection with ${customModelRef.current.filename}...`)
     } else {
       setMessage('AI enabled. Preparing number-plate detection...')
     }
@@ -555,13 +708,13 @@ export default function AnnotationTool({
       !aiEnabled ||
       !activeImage ||
       !activeUrl ||
-      !classes.length ||
+      (!classes.length && !customModel) ||
       annotationsLoadedFor !== activeImage.drive_file_id
     ) {
       return
     }
 
-    const key = activeImage.drive_file_id
+    const key = `${activeImage.drive_file_id}::${customModel?.model_id ?? 'default'}`
 
     if (aiRunKeyRef.current === key) return
 
@@ -573,6 +726,7 @@ export default function AnnotationTool({
     activeImage?.drive_file_id,
     activeUrl,
     classes,
+    customModel,
     annotationsLoadedFor,
   ])
 
@@ -1226,33 +1380,63 @@ export default function AnnotationTool({
     onBack()
   }
 
+  const selectableClasses = useMemo<AnnotationClass[]>(() => {
+    if (!customModel) return classes
+
+    const mappedModelClasses: AnnotationClass[] = customModel.classes.map(item => ({
+      class_id: item.class_index,
+      class_index: item.class_index,
+      class_name: item.class_name,
+    }))
+
+    const merged = [...mappedModelClasses]
+    for (const projClass of classes) {
+      if (!merged.some(c => c.class_id === projClass.class_id)) {
+        merged.push(projClass)
+      }
+    }
+    return merged
+  }, [classes, customModel])
+
+  const resolveClassInfo = useCallback(
+    (classId: number): AnnotationClass | undefined => {
+      if (customModel) {
+        const modelMatch = customModel.classes.find(
+          item => item.class_index === classId,
+        )
+        if (modelMatch) {
+          return {
+            class_id: modelMatch.class_index,
+            class_index: modelMatch.class_index,
+            class_name: modelMatch.class_name,
+          }
+        }
+      }
+      return classes.find(c => c.class_id === classId)
+    },
+    [classes, customModel],
+  )
+
   const labelPreview = useMemo(() => {
     if (!activeSize) return ''
 
     return visibleAnnotations
       .map(annotation => {
         const pts = annotation.coordinates
+        const classIdx = resolveClassInfo(annotation.class_id)?.class_index ?? annotation.class_id
 
         if (annotation.shape_type === 'rectangle') {
           const a = pts[0]
           const b = pts[1]
 
-          return `${
-            classes.find(
-              c => c.class_id === annotation.class_id,
-            )?.class_index ?? 0
-          } ${((a.x + b.x) / 2).toFixed(6)} ${(
+          return `${classIdx} ${((a.x + b.x) / 2).toFixed(6)} ${(
             (a.y + b.y) / 2
           ).toFixed(6)} ${Math.abs(b.x - a.x).toFixed(
             6,
           )} ${Math.abs(b.y - a.y).toFixed(6)}`
         }
 
-        return `${
-          classes.find(
-            c => c.class_id === annotation.class_id,
-          )?.class_index ?? 0
-        } ${pts
+        return `${classIdx} ${pts
           .map(
             p =>
               `${p.x.toFixed(6)} ${p.y.toFixed(6)}`,
@@ -1260,7 +1444,7 @@ export default function AnnotationTool({
           .join(' ')}`
       })
       .join('\n')
-  }, [visibleAnnotations, classes, activeSize])
+  }, [visibleAnnotations, resolveClassInfo, activeSize])
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -1684,13 +1868,51 @@ export default function AnnotationTool({
                     className={`ann-ai-toggle ${aiEnabled ? 'ai-active' : ''}`}
                     onClick={() => toggleAI(!aiEnabled)}
                     disabled={!activeImage}
-                    title="Enable or disable AI number plate detection"
+                    title={
+                      customModel
+                        ? `Enable or disable AI detection using ${customModel.filename}`
+                        : 'Enable or disable AI number plate detection'
+                    }
                   >
                     <span>✦</span> AI Assist
                     <span className="ann-ai-state">
                       {aiLoading ? 'Detecting...' : aiEnabled ? 'ON' : 'OFF'}
                     </span>
                   </button>
+                  <input
+                    ref={modelInputRef}
+                    type="file"
+                    accept=".pt,.onnx"
+                    style={{ display: 'none' }}
+                    onChange={handleCustomModelUpload}
+                  />
+                  <button
+                    type="button"
+                    className={`ann-model-upload-btn ${customModel ? 'has-model' : ''}`}
+                    onClick={() => modelInputRef.current?.click()}
+                    disabled={modelUploading}
+                    title={
+                      customModel
+                        ? `Active AI model: ${customModel.filename} (click to replace)`
+                        : 'Upload a custom .pt or .onnx model for AI Assist'
+                    }
+                  >
+                    {modelUploading
+                      ? 'Uploading...'
+                      : customModel
+                        ? `↻ ${customModel.filename}`
+                        : '↑ Upload model'}
+                  </button>
+                  {customModel && (
+                    <button
+                      type="button"
+                      className="ann-model-delete-btn"
+                      onClick={() => void handleDeleteCustomModel()}
+                      title="Delete uploaded model and use project classes"
+                    >
+                      ✕ Delete
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -1890,6 +2112,56 @@ export default function AnnotationTool({
             </div>
           </section>
 
+          {customModel && (
+            <section className="ann-section ann-model-classes-section">
+              <div className="ann-panel-title">
+                <b>Model classes</b>
+                <div className="ann-model-title-actions">
+                  <span>{customModel.classes.length}</span>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="ann-model-inline-delete"
+                      onClick={() => void handleDeleteCustomModel()}
+                      title="Delete uploaded model"
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="ann-model-meta" title={customModel.filename}>
+                {customModel.filename}
+              </div>
+
+              {customModel.classes.map(item => (
+                <button
+                  key={`model-${item.class_index}`}
+                  type="button"
+                  className={`ann-class ${
+                    activeClass === item.class_index ? 'selected' : ''
+                  }`}
+                  onClick={() => {
+                    setActiveClass(item.class_index)
+                    if (selected !== null && canEdit) {
+                      setAnnotations(prev =>
+                        prev.map((ann, i) =>
+                          i === selected ? { ...ann, class_id: item.class_index } : ann,
+                        ),
+                      )
+                      setDirty(true)
+                    }
+                  }}
+                >
+                  <span>{item.class_index}</span>
+                  {item.class_name}
+                  {activeClass === item.class_index && <b>✓</b>}
+                </button>
+              ))}
+            </section>
+          )}
+
           <section className="ann-section">
             <div className="ann-panel-title">
               <b>Project classes</b>
@@ -1962,7 +2234,7 @@ export default function AnnotationTool({
               >
                 <span>{index + 1}</span>
 
-                {classes.length > 1 && canEdit ? (
+                {selectableClasses.length > 1 && canEdit ? (
                   <select
                     value={annotation.class_id}
                     onClick={e => e.stopPropagation()}
@@ -1985,16 +2257,14 @@ export default function AnnotationTool({
                       cursor: 'pointer',
                     }}
                   >
-                    {classes.map(c => (
+                    {selectableClasses.map(c => (
                       <option key={c.class_id} value={c.class_id} style={{ background: '#1e293b', color: '#fff' }}>
                         {c.class_index}: {c.class_name}
                       </option>
                     ))}
                   </select>
                 ) : (
-                  classes.find(
-                    c => c.class_id === annotation.class_id,
-                  )?.class_name || 'Unknown'
+                  resolveClassInfo(annotation.class_id)?.class_name || 'Unknown'
                 )}
                 {annotation.source === 'ai' && (
                   <span className="ai-prediction-badge">

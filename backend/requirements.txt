@@ -44,6 +44,7 @@ networkx==3.7
 numpy==2.5.4
 nvidia-ml-py==13.615.71
 oauthlib==4.0.0
+onnxruntime>=1.20.0
 opencv-python==5.0.0.93
 opencv-python-headless==5.0.0.93
 opentelemetry-api==1.45.1
