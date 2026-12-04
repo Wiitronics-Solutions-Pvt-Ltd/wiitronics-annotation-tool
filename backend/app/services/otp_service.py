@@ -1,10 +1,7 @@
-import json
 import logging
 import os
 import secrets
-import shutil
 import smtplib
-import subprocess
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -56,7 +53,7 @@ def _cleanup_expired_resets():
 
 
 # =====================================================================
-# EMAIL DISPATCH VIA NODEMAILER (with smtplib fallback)
+# EMAIL DISPATCH VIA PYTHON SMTPLIB (SMTP)
 # =====================================================================
 def _get_smtp_settings():
     env_path = Path(__file__).resolve().parents[2] / ".env"
@@ -116,8 +113,7 @@ This code is valid for 10 minutes. If you did not request this, please ignore th
 
 def send_otp_email(to_email: str, otp_code: str) -> bool:
     """
-    Sends OTP using Nodemailer via Node.js script.
-    Falls back to Python native smtplib if node/nodemailer is not available.
+    Sends OTP directly via SMTP using Python's built-in smtplib.
     Notice: Under NO circumstances is the OTP logged or printed to console.
     """
     host, port, user, password, from_email = _get_smtp_settings()
@@ -128,34 +124,6 @@ def send_otp_email(to_email: str, otp_code: str) -> bool:
     subject = "Wiitronics - Password Reset Verification Code"
     text_content, html_content = _build_email_contents(otp_code)
 
-    # 1. Try Nodemailer if Node is available
-    node_bin = shutil.which("node")
-    mailer_script = Path(__file__).resolve().parents[2] / "mailer.cjs"
-
-    if node_bin and mailer_script.exists():
-        try:
-            payload = json.dumps({
-                "to": to_email,
-                "subject": subject,
-                "text": text_content,
-                "html": html_content,
-            })
-            res = subprocess.run(
-                [node_bin, str(mailer_script)],
-                input=payload,
-                text=True,
-                capture_output=True,
-                timeout=15,
-            )
-            if res.returncode == 0:
-                logger.info("Successfully sent OTP email via Nodemailer to %s", to_email)
-                return True
-            else:
-                logger.warning("Nodemailer dispatch failed: %s. Attempting smtplib fallback.", res.stderr.strip())
-        except Exception as exc:
-            logger.warning("Nodemailer process error (%s). Falling back to smtplib.", exc)
-
-    # 2. Native smtplib fallback
     clean_password = password.replace(" ", "")
     try:
         msg = MIMEMultipart("alternative")
