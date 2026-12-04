@@ -731,9 +731,11 @@ export default function AnnotationTool({
   ])
 
   // Load annotation workspace.
-  const loadWorkspace = useCallback(async () => {
+  const loadWorkspace = useCallback(async (silent = false) => {
     try {
-      setMessage('Loading images from Google Drive...')
+      if (!silent) {
+        setMessage('Loading images from Google Drive...')
+      }
 
       if (readOnly && !adminUserId) {
         throw new Error('Admin view is missing the selected user ID.')
@@ -763,21 +765,50 @@ export default function AnnotationTool({
       setWorkspace(data)
       setImages(normalizedImages)
       setClasses(data.classes)
-      setActiveClass(data.classes[0]?.class_id ?? 0)
-
-      setMessage('Workspace ready')
-    } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : 'Could not load workspace',
+      setActiveClass(prev =>
+        data.classes.some(c => c.class_id === prev)
+          ? prev
+          : (data.classes[0]?.class_id ?? 0),
       )
+
+      if (!silent) {
+        setMessage('Workspace ready')
+      }
+    } catch (error) {
+      if (!silent) {
+        setMessage(
+          error instanceof Error
+            ? error.message
+            : 'Could not load workspace',
+        )
+      }
     }
   }, [projectId, readOnly, adminUserId, projectSource])
 
   useEffect(() => {
-    void loadWorkspace()
+    void loadWorkspace(false)
   }, [loadWorkspace])
+
+  // Auto-refresh project image list & counts silently without interrupting drawing.
+  useEffect(() => {
+    const refreshIfSafe = () => {
+      if (dirty || draft.length > 0 || busy) return
+      void loadWorkspace(true)
+    }
+
+    const interval = window.setInterval(refreshIfSafe, 12000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshIfSafe()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [loadWorkspace, dirty, draft.length, busy])
 
   // Load image previews from Google Drive.
   useEffect(() => {

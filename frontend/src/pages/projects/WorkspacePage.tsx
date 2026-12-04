@@ -2,16 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
-  CheckCircle2,
   Clock3,
   FolderKanban,
   Image as ImageIcon,
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
   Target,
-
   Upload,
 } from 'lucide-react'
 import AppSidebar, {
@@ -19,6 +16,7 @@ import AppSidebar, {
 } from '../../components/layout/AppSidebar'
 import ProjectsPage from './ProjectsPage'
 import { formatApiErrorMessage } from '../../utils/apiError'
+import { useAppTheme } from '../../utils/theme'
 import AnnotationTool from '../annotation/AnnotationTool'
 import '../../styles/Workspace.css'
 import { API_BASE } from '../../config/api'
@@ -29,6 +27,7 @@ type WorkspacePageProps = {
   adminManagementMode?: boolean
   selectedUserId?: number
   onBack?: () => void
+  hideSidebar?: boolean
 }
 type ApiProject = {
   project_id: number
@@ -43,15 +42,6 @@ type ApiProject = {
   storage_bytes?: number | null
   dataset_status?: string | null
   dataset_table_status?: string | null
-}
-function getInitialTheme(): 'light' | 'dark' {
-  try {
-    return localStorage.getItem('wiitronics-theme') === 'dark'
-      ? 'dark'
-      : 'light'
-  } catch {
-    return 'light'
-  }
 }
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 B'
@@ -81,9 +71,11 @@ function AssetLibraryPage() {
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [projectFilter, setProjectFilter] = useState('all')
-  const loadImages = useCallback(async () => {
-    setLoading(true)
-    setError('')
+  const loadImages = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true)
+      setError('')
+    }
     try {
       const response = await fetch(`${API_BASE}/projects/assets`, {
         credentials: 'include',
@@ -95,18 +87,39 @@ function AssetLibraryPage() {
         )
       }
       setImages(Array.isArray(result.images) ? result.images : [])
+      if (silent) setError('')
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not load Asset Library.',
-      )
+      if (!silent) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load Asset Library.',
+        )
+      }
     } finally {
-      setLoading(false)
+      if (!silent) {
+        setLoading(false)
+      }
     }
   }, [])
   useEffect(() => {
-    void loadImages()
+    void loadImages(false)
+
+    const interval = window.setInterval(() => {
+      void loadImages(true)
+    }, 10000)
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadImages(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [loadImages])
   const projects = Array.from(
     new Map(
@@ -252,17 +265,45 @@ export default function WorkspacePage({
   adminManagementMode = false,
   selectedUserId,
   onBack,
+  hideSidebar = false,
 }: WorkspacePageProps) {
- const [activePage, setActivePage] =
-  useState<WorkspacePageName>((adminMode || adminManagementMode) ? 'projects' : 'home')
-  const [theme, setTheme] =
-    useState<'light' | 'dark'>(getInitialTheme)
+  const storageSuffix = adminMode && selectedUserId != null
+    ? `admin-user-${selectedUserId}`
+    : adminManagementMode
+      ? 'admin-mgmt'
+      : 'user'
+  const pageKey = `wiitronics-ws-page:${storageSuffix}`
+  const projectKey = `wiitronics-ws-project-id:${storageSuffix}`
+
+  const [activePage, setActivePage] = useState<WorkspacePageName>(() => {
+    if (adminMode || adminManagementMode) return 'projects'
+    try {
+      const saved = sessionStorage.getItem(pageKey)
+      if (saved === 'home' || saved === 'projects' || saved === 'assets' || saved === 'settings') {
+        return saved
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    return 'home'
+  })
+  const [theme, setTheme, toggleTheme] = useAppTheme()
   const [collapsed, setCollapsed] = useState(false)
   const [projects, setProjects] = useState<ApiProject[]>([])
   const [loadingProjects, setLoadingProjects] = useState(true)
   const [projectError, setProjectError] = useState('')
-  const [selectedProjectId, setSelectedProjectId] =
-    useState<number | null>(null)
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(projectKey)
+      if (saved) {
+        const parsed = Number(saved)
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    return null
+  })
   // False shows the project listing. True shows the existing creation form.
   const [showProjectCreator, setShowProjectCreator] = useState(false)
   const [projectActionError, setProjectActionError] = useState('')
@@ -274,14 +315,26 @@ export default function WorkspacePage({
   const [, setReplaceModeProjectId] = useState<number | null>(null)
 const [datasetUploadMode] = useState<'replace' | 'add-on'>('replace')
   useEffect(() => {
-    document.documentElement.dataset.theme = theme
     try {
-      localStorage.setItem('wiitronics-theme', theme)
+      sessionStorage.setItem(pageKey, activePage)
     } catch {
-      // Theme remains available for this browser session.
+      // Ignore storage errors.
     }
-  }, [theme])
-  const loadProjects = useCallback(async () => {
+  }, [activePage, pageKey])
+
+  useEffect(() => {
+    try {
+      if (selectedProjectId !== null) {
+        sessionStorage.setItem(projectKey, String(selectedProjectId))
+      } else {
+        sessionStorage.removeItem(projectKey)
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [selectedProjectId, projectKey])
+
+  const loadProjects = useCallback(async (silent = false) => {
     try {
       if (adminMode && selectedUserId == null) {
         throw new Error('No user is selected for admin review.')
@@ -310,17 +363,37 @@ const response = await fetch(endpoint, {
       )
       setProjectError('')
     } catch (error) {
-      setProjectError(
-        error instanceof Error
-          ? error.message
-          : 'Could not load your projects.',
-      )
+      if (!silent) {
+        setProjectError(
+          error instanceof Error
+            ? error.message
+            : 'Could not load your projects.',
+        )
+      }
     } finally {
-      setLoadingProjects(false)
+      if (!silent) {
+        setLoadingProjects(false)
+      }
     }
  }, [adminMode, adminManagementMode, selectedUserId])
   useEffect(() => {
-    void loadProjects()
+    void loadProjects(false)
+
+    const interval = window.setInterval(() => {
+      void loadProjects(true)
+    }, 10000)
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadProjects(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [loadProjects])
   // Only projects with a successfully uploaded dataset and at least
   // one uploaded file are displayed in the project listing.
@@ -474,25 +547,23 @@ await loadProjects()
     void loadProjects()
   }
 }
-  return (
-    <div className={`workspace-shell ${theme}`}>
-      <AppSidebar
-        activePage={activePage}
-        onNavigate={navigateToPage}
-        theme={theme}
-        adminMode={adminMode || adminManagementMode}
-        onToggleTheme={() =>
-          setTheme((current) =>
-            current === 'light' ? 'dark' : 'light',
-          )
-        }
-        userEmail={userEmail}
-        onLogout={onLogout}
-        collapsed={collapsed}
-        onToggleCollapsed={() =>
-          setCollapsed((current) => !current)
-        }
-      />
+  const content = (
+    <>
+      {!hideSidebar && (
+        <AppSidebar
+          activePage={activePage}
+          onNavigate={navigateToPage}
+          theme={theme}
+          adminMode={adminMode || adminManagementMode}
+          onToggleTheme={toggleTheme}
+          userEmail={userEmail}
+          onLogout={onLogout}
+          collapsed={collapsed}
+          onToggleCollapsed={() =>
+            setCollapsed((current) => !current)
+          }
+        />
+      )}
       <main className="workspace-main">
         <header className="workspace-topbar">
           <div className="breadcrumb">
@@ -546,39 +617,17 @@ await loadProjects()
           <div className="dashboard-page">
             <section className="welcome-banner">
               <div className="welcome-copy">
-                <span className="welcome-kicker">
-                  <Sparkles size={15} />
-                  ANNOTATION WORKSPACE
-                </span>
-                <h1>Good to have you here, {firstName}.</h1>
+                <h1>Workspace overview — {firstName}</h1>
                 <p>
-                  Create a project, upload your dataset to the
-                  configured storage, and prepare your images for
-                  annotation.
+                  Create projects, manage image datasets, and continue your annotations.
                 </p>
                 <button
                   className="primary-button welcome-button"
                   type="button"
                   onClick={() => navigateToPage('projects')}
                 >
-                  Explore projects <ArrowRight size={17} />
+                  Open projects <ArrowRight size={17} />
                 </button>
-              </div>
-              <div className="welcome-art" aria-hidden="true">
-                <div className="art-orbit orbit-one" />
-                <div className="art-orbit orbit-two" />
-                <div className="art-center">
-                  <Target size={45} strokeWidth={1.5} />
-                </div>
-                <div className="art-float art-float-one">
-                  <CheckCircle2 size={20} />
-                </div>
-                <div className="art-float art-float-two">
-                  <ImageIcon size={20} />
-                </div>
-                <div className="art-float art-float-three">
-                  <FolderKanban size={20} />
-                </div>
               </div>
             </section>
             {projectError && (
@@ -1046,6 +1095,12 @@ await loadProjects()
           </section>
         )}
       </main>
-    </div>
+    </>
   )
+
+  if (hideSidebar) {
+    return content
+  }
+
+  return <div className={`workspace-shell ${theme}`}>{content}</div>
 }

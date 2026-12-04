@@ -1,8 +1,9 @@
-
 import { useState, type FormEvent } from 'react'
-import { ShieldCheck, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Moon, Sun, UserRound } from 'lucide-react'
+import { WiitronicsLogo } from '../../components/common/WiitronicsLogo'
 import { formatApiErrorMessage } from '../../utils/apiError'
-import './Admin.css'
+import { useAppTheme } from '../../utils/theme'
+import '../auth/AuthPage.css'
 
 interface AdminLoginPageProps {
   onLogin: (username: string, password: string) => Promise<void>
@@ -14,6 +15,7 @@ export default function AdminLoginPage({ onLogin }: AdminLoginPageProps) {
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [theme, , toggleTheme] = useAppTheme()
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -30,64 +32,80 @@ export default function AdminLoginPage({ onLogin }: AdminLoginPageProps) {
   }
 
   return (
-    <main className="admin-login-page">
-      <section className="admin-login-card">
-        <div className="admin-logo">
-          <ShieldCheck size={32} />
-        </div>
+    <main className="auth-page">
+      <header className="auth-topbar">
+        <a href="/" style={{ textDecoration: 'none' }} title="Home">
+          <WiitronicsLogo size="md" />
+        </a>
+        <button
+          type="button"
+          className="auth-theme-btn"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+        >
+          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+        </button>
+      </header>
 
-        <p className="admin-eyebrow">WIITRONICS · ADMINISTRATION</p>
-        <h1>Admin sign in</h1>
-        <p className="admin-subtitle">
-          Sign in to manage users and monitor workspace activity.
-        </p>
+      <div className="auth-main">
+        <section className="auth-card">
+          <a href="/" className="auth-back-btn" style={{ textDecoration: 'none' }}>
+            <ArrowLeft size={15} /> Back to Portal
+          </a>
 
-        <form className="admin-login-form" onSubmit={handleSubmit}>
-          <label htmlFor="admin-username">Admin username</label>
-          <div className="admin-input-wrap">
-            <UserRound size={18} />
-            <input
-              id="admin-username"
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-              autoComplete="username"
-              required
-            />
+          <div className="auth-heading">
+            <h1>Admin sign in</h1>
+            <p>Access the Wiitronics administration workspace</p>
           </div>
 
-          <label htmlFor="admin-password">Password</label>
-          <div className="admin-input-wrap">
-            <LockKeyhole size={18} />
-            <input
-              id="admin-password"
-              type={showPassword ? 'text' : 'password'}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete="current-password"
-              required
-            />
-            <button
-              type="button"
-              className="admin-password-toggle"
-              onClick={() => setShowPassword((current) => !current)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-            >
-              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+          <form className="auth-form" onSubmit={handleSubmit}>
+            <div className="form-field">
+              <label htmlFor="admin-username">Username</label>
+              <div className="input-wrap">
+                <UserRound size={17} aria-hidden="true" />
+                <input
+                  id="admin-username"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  autoComplete="username"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="form-field">
+              <label htmlFor="admin-password">Password</label>
+              <div className="input-wrap">
+                <LockKeyhole size={17} aria-hidden="true" />
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  placeholder="Enter admin password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassword((current) => !current)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+            </div>
+
+            {error && <p className="form-error" role="alert">{error}</p>}
+
+            <button className="auth-submit" type="submit" disabled={loading}>
+              {loading ? 'Signing in...' : 'Sign in'} <ArrowRight size={17} />
             </button>
-          </div>
-
-          {error && <p className="admin-error" role="alert">{error}</p>}
-
-          <button className="admin-primary-button" disabled={loading}>
-            {loading ? 'Signing in…' : 'Sign in securely'}
-          </button>
-        </form>
-
-        <p className="admin-security-note">
-          <LockKeyhole size={14} />
-          Restricted to authorized administrators
-        </p>
-      </section>
+          </form>
+        </section>
+      </div>
     </main>
   )
 }

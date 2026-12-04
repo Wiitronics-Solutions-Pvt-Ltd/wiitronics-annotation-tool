@@ -4,7 +4,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Users,
-  LogOut,
   Trash2,
   X,
   Check,
@@ -16,7 +15,7 @@ import {
   User,
 } from 'lucide-react'
 import './Admin.css'
-import AdminProjectPage from './AdminProjectPage'
+import { TableViewWrapper } from '../../components/common/TableViewWrapper'
 import { formatApiErrorMessage } from '../../utils/apiError'
 import { API_BASE } from '../../config/api'
 
@@ -37,10 +36,9 @@ interface AdminStats {
 }
 
 interface AdminWorkspaceProps {
-  adminUsername: string
-  adminEmail: string
-  onLogout: () => Promise<void>
   onOpenWorkspace: (user: AdminUser) => void
+  onOpenProjects: () => void
+  onSessionExpired?: () => void
 }
 
 function formatDate(value: string | null) {
@@ -54,10 +52,9 @@ function formatDate(value: string | null) {
 }
 
 export default function AdminWorkspace({
-  adminUsername,
-  adminEmail,
-  onLogout,
   onOpenWorkspace,
+  onOpenProjects,
+  onSessionExpired,
 }: AdminWorkspaceProps) {
   const [users, setUsers] = useState<AdminUser[]>([])
   const [stats, setStats] = useState<AdminStats>({
@@ -68,11 +65,9 @@ export default function AdminWorkspace({
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [logoutError, setLogoutError] = useState('')
   const [deleteError, setDeleteError] = useState('')
   const [deletingUserId, setDeletingUserId] = useState<number | null>(null)
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<AdminUser | null>(null)
-  const [showAdminProjects, setShowAdminProjects] = useState(false)
 
   // Create User Modal State
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -97,6 +92,7 @@ export default function AdminWorkspace({
       ])
 
       if (usersResponse.status === 401 || statsResponse.status === 401) {
+        onSessionExpired?.()
         throw new Error('Your admin session has expired. Please sign in again.')
       }
 
@@ -115,7 +111,7 @@ export default function AdminWorkspace({
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [onSessionExpired])
 
   useEffect(() => {
     void loadDashboard()
@@ -124,20 +120,18 @@ export default function AdminWorkspace({
       void loadDashboard()
     }, 10000)
 
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadDashboard()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
     return () => {
       window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [loadDashboard])
-
-  async function handleLogoutClick() {
-    setLogoutError('')
-
-    try {
-      await onLogout()
-    } catch (err) {
-      setLogoutError(formatApiErrorMessage(err, 'Could not log out.'))
-    }
-  }
 
   async function deleteUser(user: AdminUser) {
     setDeleteError('')
@@ -232,49 +226,8 @@ export default function AdminWorkspace({
     )
   })
 
-  if (showAdminProjects) {
-    return (
-      <AdminProjectPage
-        onBack={() => setShowAdminProjects(false)}
-      />
-    )
-  }
-
   return (
     <main className="admin-workspace-page">
-      <header className="admin-topbar">
-        <div className="admin-brand">
-          <span className="admin-symbol">
-            <ShieldCheck size={20} />
-          </span>
-          <div>
-            <strong>WIITRONICS</strong>
-            <span>ADMINISTRATION PORTAL</span>
-          </div>
-        </div>
-
-        <div className="admin-topbar-actions">
-          <span className="admin-identity" title={adminEmail}>{adminUsername}</span>
-
-          <button
-            type="button"
-            className="admin-icon-button"
-            onClick={() => void loadDashboard()}
-            title="Refresh dashboard"
-          >
-            <RefreshCw size={18} />
-          </button>
-
-          <button
-            type="button"
-            className="admin-logout-button"
-            onClick={() => void handleLogoutClick()}
-          >
-            <LogOut size={16} /> Logout
-          </button>
-        </div>
-      </header>
-
       <section className="admin-content">
         <div className="admin-page-heading">
           <div>
@@ -282,17 +235,27 @@ export default function AdminWorkspace({
             <p>Monitor registered users and current session activity.</p>
           </div>
 
-          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="admin-icon-button"
+              onClick={() => void loadDashboard()}
+              title="Refresh dashboard"
+            >
+              <RefreshCw size={16} />
+              <span>Refresh</span>
+            </button>
+
             <button
               type="button"
               className="admin-manage-projects-btn"
-              onClick={() => setShowAdminProjects(true)}
+              onClick={onOpenProjects}
             >
-              Manage Admin Projects
+              Manage Projects
             </button>
 
             <span className="admin-pill">
-              <span className="admin-status-dot" /> Auto-refresh every 10 seconds
+              <span className="admin-status-dot" /> Auto-refresh every 10s
             </span>
           </div>
         </div>
@@ -358,9 +321,6 @@ export default function AdminWorkspace({
             />
           </div>
 
-          {logoutError && (
-            <p className="admin-feedback" role="alert">{logoutError}</p>
-          )}
           {error && (
             <p className="admin-feedback" role="alert">{error}</p>
           )}
@@ -407,7 +367,7 @@ export default function AdminWorkspace({
           {loading ? (
             <p className="admin-feedback">Loading users...</p>
           ) : (
-            <div className="admin-table-scroll">
+            <TableViewWrapper title="Users Directory">
               <table className="admin-users-table">
                 <thead>
                   <tr>
@@ -489,7 +449,7 @@ export default function AdminWorkspace({
                   )}
                 </tbody>
               </table>
-            </div>
+            </TableViewWrapper>
           )}
         </section>
       </section>

@@ -8,8 +8,8 @@ import AdminPortal from './pages/admin/AdminPortal'
 import { handleApiResponse } from './utils/apiError'
 import './styles/Workspace.css'
 import { API_BASE } from './config/api'
-type AuthView = 'launch' | 'login' | 'forgot-password' | 'workspace' | 'model-test'
 
+type AuthView = 'launch' | 'login' | 'forgot-password' | 'workspace' | 'model-test'
 
 interface AuthUser {
   user_id: number
@@ -17,38 +17,92 @@ interface AuthUser {
   email: string
 }
 
+const VIEW_STORAGE_KEY = 'wiitronics-auth-view'
+
+function getStoredView(): AuthView {
+  try {
+    const saved = sessionStorage.getItem(VIEW_STORAGE_KEY)
+    if (
+      saved === 'launch' ||
+      saved === 'login' ||
+      saved === 'forgot-password' ||
+      saved === 'workspace' ||
+      saved === 'model-test'
+    ) {
+      return saved
+    }
+  } catch {
+    // Ignore storage access errors.
+  }
+  return 'launch'
+}
+
+function saveStoredView(view: AuthView): void {
+  try {
+    sessionStorage.setItem(VIEW_STORAGE_KEY, view)
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
 export default function App() {
-  const [view, setView] = useState<AuthView>('launch')
+  const isAdminRoute = window.location.pathname.startsWith('/admin')
+  const [view, setView] = useState<AuthView>(getStoredView)
   const [userEmail, setUserEmail] = useState('')
+  const [checkingSession, setCheckingSession] = useState(!isAdminRoute)
 
   useEffect(() => {
-    if (view !== 'workspace') return
-
-    let closeSent = false
-
-    const handlePageHide = () => {
-      if (closeSent) return
-      closeSent = true
-
-      // Best effort only: browsers may not deliver requests during shutdown.
-      // Same session is revoked server-side, including for other open tabs.
-      void fetch(`${API_BASE}/auth/tab-close`, {
-        method: 'POST',
-        credentials: 'include',
-        keepalive: true,
-      }).catch(() => {
-        // The request can fail while the browser is closing.
-      })
-    }
-
-    window.addEventListener('pagehide', handlePageHide)
-
-    return () => {
-      window.removeEventListener('pagehide', handlePageHide)
-    }
+    saveStoredView(view)
   }, [view])
 
-  if (window.location.pathname.startsWith('/admin')) {
+  useEffect(() => {
+    if (isAdminRoute) return
+    let cancelled = false
+
+    async function restoreUserSession() {
+      try {
+        const response = await fetch(`${API_BASE}/auth/me`, {
+          method: 'GET',
+          credentials: 'include',
+        })
+        if (response.ok) {
+          const result = (await response.json()) as { user?: AuthUser }
+          if (!cancelled && result.user) {
+            setUserEmail(result.user.email)
+            setView((current) =>
+              current === 'model-test' ? 'model-test' : 'workspace',
+            )
+            return
+          }
+        }
+        if (!cancelled) {
+          setUserEmail('')
+          setView((current) =>
+            current === 'workspace' ? 'login' : current,
+          )
+        }
+      } catch {
+        if (!cancelled) {
+          setUserEmail('')
+          setView((current) =>
+            current === 'workspace' ? 'login' : current,
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setCheckingSession(false)
+        }
+      }
+    }
+
+    void restoreUserSession()
+
+    return () => {
+      cancelled = true
+    }
+  }, [isAdminRoute])
+
+  if (isAdminRoute) {
     return <AdminPortal />
   }
 
@@ -71,7 +125,7 @@ export default function App() {
     })
     const meResult = await handleApiResponse<{ user?: AuthUser }>(
       meResponse,
-      'Login succeeded, but your session could not be verified.'
+      'Login succeeded, but your session could not be verified.',
     )
 
     if (!meResult.user) {
@@ -94,7 +148,31 @@ export default function App() {
     }
 
     setUserEmail('')
+    try {
+      sessionStorage.removeItem('wiitronics-ws-page')
+      sessionStorage.removeItem('wiitronics-ws-project-id')
+    } catch {
+      // Ignore storage access errors.
+    }
     setView('launch')
+  }
+
+  if (checkingSession) {
+    return (
+      <main
+        style={{
+          minHeight: '100vh',
+          display: 'grid',
+          placeItems: 'center',
+          background: 'var(--bg-page)',
+          color: 'var(--text-secondary)',
+          fontSize: 14,
+          fontWeight: 600,
+        }}
+      >
+        Restoring workspace session...
+      </main>
+    )
   }
 
   if (view === 'workspace') {
@@ -118,11 +196,7 @@ export default function App() {
   }
 
   if (view === 'forgot-password') {
-    return (
-      <ForgotPasswordPage
-        onBackToLogin={() => setView('login')}
-      />
-    )
+    return <ForgotPasswordPage onBackToLogin={() => setView('login')} />
   }
 
   if (view === 'login') {
@@ -140,6 +214,8 @@ export default function App() {
       onNavigate={(target) => {
         if (target === 'admin') {
           window.location.href = '/admin'
+        } else if (target === 'login' && userEmail) {
+          setView('workspace')
         } else {
           setView(target)
         }

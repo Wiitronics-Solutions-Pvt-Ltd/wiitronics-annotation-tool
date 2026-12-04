@@ -1,39 +1,39 @@
 
 .ann-app {
 
-  --accent: #635bdb;
+  --accent: oklch(71.5% 0.143 215.221);
 
-  --accent-hover: #5148c7;
+  --accent-hover: #0086a3;
 
-  --accent-soft: rgba(99, 91, 219, 0.15);
-
-
-
-  --background: #101522;
-
-  --header: #1a2233;
-
-  --panel: #171f30;
-
-  --panel-secondary: #202a3d;
-
-  --canvas: #0c121e;
-
-  --input: #101827;
+  --accent-soft: rgba(6, 182, 212, 0.15);
 
 
 
-  --border: #30394c;
+  --background: var(--color-slate-900, oklch(20.8% 0.042 265.755));
 
-  --border-light: #394660;
+  --header: var(--color-slate-800, oklch(27.9% 0.041 260.031));
+
+  --panel: var(--color-slate-800, oklch(27.9% 0.041 260.031));
+
+  --panel-secondary: #273549;
+
+  --canvas: #0b1220;
+
+  --input: var(--color-slate-900, oklch(20.8% 0.042 265.755));
 
 
 
-  --text: #e8edf8;
+  --border: rgba(148, 163, 184, 0.22);
 
-  --text-secondary: #a9b8d3;
+  --border-light: rgba(148, 163, 184, 0.34);
 
-  --text-muted: #8494b0;
+
+
+  --text: #ffffff;
+
+  --text-secondary: #cbd5e1;
+
+  --text-muted: #94a3b8;
 
 
 
@@ -83,35 +83,41 @@
 
 .ann-app.light {
 
+  --accent: #0086a3;
+
+  --accent-hover: #006d85;
+
+  --accent-soft: rgba(6, 182, 212, 0.12);
+
   color-scheme: light;
 
 
 
-  --background: #f5f6fa;
+  --background: #f4f7fb;
 
   --header: #ffffff;
 
   --panel: #ffffff;
 
-  --panel-secondary: #f5f6fa;
+  --panel-secondary: #f0f5fa;
 
-  --canvas: #eef0f6;
+  --canvas: #e9eff7;
 
   --input: #ffffff;
 
 
 
-  --border: #e3e6ef;
+  --border: #dce5f0;
 
-  --border-light: #d9deea;
+  --border-light: #cbd8e8;
 
 
 
-  --text: #252a40;
+  --text: #0b1f3a;
 
-  --text-secondary: #59627a;
+  --text-secondary: #3b5370;
 
-  --text-muted: #8992a8;
+  --text-muted: #64748b;
 
 
 
@@ -2119,9 +2125,9 @@
 }
 
 .ai-predicted-box.shape-selected {
-  stroke: #6d5dfc !important;
+  stroke: oklch(71.5% 0.143 215.221) !important;
   stroke-width: 2.5px !important;
-  fill: rgba(109, 93, 252, 0.12);
+  fill: rgba(6, 182, 212, 0.14);
 }
 
 .ai-box-label-bg {

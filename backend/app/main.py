@@ -1,8 +1,10 @@
 import os
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from app.db.migrate_and_seed import run_migrations_and_seed
 from app.db.session import engine
 from app.api.routes.auth import router as auth_router
 from app.api.routes.admin import router as admin_router
@@ -13,10 +15,17 @@ from app.api.routes.annotation import router as annotation_router
 from app.api.routes.ai_annotation import router as ai_annotation_router
 from app.api.routes.admin_share import router as admin_share_router
 from app.api.routes.model_testing import router as model_testing_router
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    run_migrations_and_seed()
+    yield
+
+
 app = FastAPI(
     title="Wiitronics Annotation Tool API",
     version="0.1.0",
     description="Backend API for authentication and image annotation.",
+    lifespan=lifespan,
 )
 
 app.include_router(auth_router)

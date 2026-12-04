@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LockKeyhole, Mail, Moon, Sun } from 'lucide-react'
+import { WiitronicsLogo } from '../../components/common/WiitronicsLogo'
 import { formatApiErrorMessage } from '../../utils/apiError'
+import { useAppTheme } from '../../utils/theme'
 import './AuthPage.css'
 
 type LoginPageProps = {
@@ -14,108 +16,68 @@ export default function LoginPage({ onLogin, onForgotPassword, onBack }: LoginPa
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
+  const [theme, , toggleTheme] = useAppTheme()
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError('')
 
     if (!email.trim() || !password) {
-      setError('Please enter your username/email and password.')
+      setError('Please enter your email and password.')
       return
     }
 
     try {
       await onLogin(email.trim(), password)
-    } catch (error) {
-      setError(formatApiErrorMessage(error, 'Login failed. Please try again.'))
+    } catch (err) {
+      setError(formatApiErrorMessage(err, 'Login failed. Please try again.'))
     }
   }
 
   return (
     <main className="auth-page">
-      <section className="auth-brand-panel">
+      <header className="auth-topbar">
         <a
-          className="auth-brand"
           href="/"
           onClick={(event) => {
+            if (!onBack) return
             event.preventDefault()
-            onBack?.()
+            onBack()
           }}
-          title={onBack ? 'Return to Launch Page' : undefined}
-          style={{ cursor: onBack ? 'pointer' : 'default' }}
+          style={{ textDecoration: 'none' }}
+          title="Home"
         >
-          <span className="brand-symbol">W</span>
-          <span>WIITRONICS</span>
+          <WiitronicsLogo size="md" />
         </a>
+        <button
+          type="button"
+          className="auth-theme-btn"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+        >
+          {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+        </button>
+      </header>
 
-        <div className="brand-content">
-          <span className="eyebrow">IMAGE ANNOTATION WORKSPACE</span>
-          <h1>Turn visual data into meaningful intelligence.</h1>
-          <p>
-            A collaborative workspace to organize datasets, annotate images,
-            and manage your computer vision projects.
-          </p>
-
-          <div className="brand-feature">
-            <span className="feature-icon"><ShieldCheck size={20} /></span>
-            <div>
-              <strong>Your work, organized</strong>
-              <span>Keep your projects and annotations in one workspace.</span>
-            </div>
-          </div>
-
-          <div className="brand-feature">
-            <span className="feature-icon"><LockKeyhole size={20} /></span>
-            <div>
-              <strong>Built for collaboration</strong>
-              <span>Designed for teams working with image datasets.</span>
-            </div>
-          </div>
-        </div>
-
-        <p className="brand-copyright">© {new Date().getFullYear()} Wiitronics Solutions</p>
-      </section>
-
-      <section className="auth-form-panel">
-        <div className="auth-form-container">
+      <div className="auth-main">
+        <section className="auth-card">
           {onBack && (
-            <button
-              type="button"
-              onClick={onBack}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--accent, #635bdb)',
-                fontSize: '13px',
-                fontWeight: 600,
-                cursor: 'pointer',
-                marginBottom: '18px',
-                padding: 0,
-              }}
-            >
-              <ArrowLeft size={16} /> Back to Launch Portal
+            <button type="button" className="auth-back-btn" onClick={onBack}>
+              <ArrowLeft size={15} /> Back to Portal
             </button>
           )}
 
-          <div className="mobile-brand">
-            <span className="brand-symbol">W</span>
-            <span>WIITRONICS</span>
-          </div>
-
           <div className="auth-heading">
-            <span className="eyebrow">WELCOME BACK</span>
-            <h2>Sign in to your workspace</h2>
-            <p>Enter your credentials to continue to your projects.</p>
+            <h2>Sign in</h2>
+            <p>Access your Wiitronics annotation workspace</p>
           </div>
 
           <form className="auth-form" onSubmit={handleSubmit}>
             <div className="form-field">
               <label htmlFor="login-email">Email address</label>
               <div className="input-wrap">
-                <Mail size={18} aria-hidden="true" />
+                <Mail size={17} aria-hidden="true" />
                 <input
                   id="login-email"
                   type="email"
@@ -129,11 +91,9 @@ export default function LoginPage({ onLogin, onForgotPassword, onBack }: LoginPa
             </div>
 
             <div className="form-field">
-              <div className="field-label-row">
-                <label htmlFor="login-password">Password</label>
-              </div>
+              <label htmlFor="login-password">Password</label>
               <div className="input-wrap">
-                <LockKeyhole size={18} aria-hidden="true" />
+                <LockKeyhole size={17} aria-hidden="true" />
                 <input
                   id="login-password"
                   type={showPassword ? 'text' : 'password'}
@@ -149,7 +109,7 @@ export default function LoginPage({ onLogin, onForgotPassword, onBack }: LoginPa
                   onClick={() => setShowPassword((visible) => !visible)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                 </button>
               </div>
             </div>
@@ -157,23 +117,18 @@ export default function LoginPage({ onLogin, onForgotPassword, onBack }: LoginPa
             {error && <p className="form-error" role="alert">{error}</p>}
 
             <button className="auth-submit" type="submit">
-              Sign in <ArrowRight size={18} />
+              Sign in <ArrowRight size={17} />
             </button>
           </form>
 
           {onForgotPassword && (
             <p className="auth-switch">
-              Forgot or need to change password?{' '}
-              <button type="button" onClick={onForgotPassword}>Change password</button>
+              Forgot password?{' '}
+              <button type="button" onClick={onForgotPassword}>Reset password</button>
             </p>
           )}
-
-          <div className="auth-security">
-            <LockKeyhole size={15} />
-            <span>Your workspace is designed for secure access.</span>
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
     </main>
   )
 }

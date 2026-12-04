@@ -285,9 +285,9 @@ export default function ProjectsPage({
                 padding: '4px 9px',
                 fontSize: 12,
                 fontWeight: 600,
-                color: '#4f46e5',
-                background: '#eef2ff',
-                border: '1px solid #c7d2fe',
+                color: 'var(--primary, #007d96)',
+                background: 'var(--primary-soft, rgba(6, 182, 212, 0.12))',
+                border: '1px solid rgba(6, 182, 212, 0.35)',
                 borderRadius: 6,
                 cursor: 'pointer',
               }}
@@ -332,7 +332,7 @@ export default function ProjectsPage({
                   setShowAddType(false)
                   setNewTypeName('')
                 }}
-                style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: '#4f46e5', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+                style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: 'var(--primary, #0086a3)', border: 'none', borderRadius: 6, cursor: 'pointer' }}
               >
                 Save
               </button>
@@ -385,9 +385,9 @@ export default function ProjectsPage({
                 padding: '4px 9px',
                 fontSize: 12,
                 fontWeight: 600,
-                color: '#4f46e5',
-                background: '#eef2ff',
-                border: '1px solid #c7d2fe',
+                color: 'var(--primary, #007d96)',
+                background: 'var(--primary-soft, rgba(6, 182, 212, 0.12))',
+                border: '1px solid rgba(6, 182, 212, 0.35)',
                 borderRadius: 6,
                 cursor: 'pointer',
               }}
@@ -432,7 +432,7 @@ export default function ProjectsPage({
                   setShowAddClass(false)
                   setNewClassName('')
                 }}
-                style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: '#4f46e5', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+                style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: 'var(--primary, #0086a3)', border: 'none', borderRadius: 6, cursor: 'pointer' }}
               >
                 Save
               </button>
@@ -491,9 +491,9 @@ export default function ProjectsPage({
                   padding: '4px 10px',
                   fontSize: 12,
                   fontWeight: 600,
-                  color: '#4f46e5',
-                  background: '#eef2ff',
-                  border: '1px solid #c7d2fe',
+                  color: 'var(--primary, #007d96)',
+                  background: 'var(--primary-soft, rgba(6, 182, 212, 0.12))',
+                  border: '1px solid rgba(6, 182, 212, 0.35)',
                   borderRadius: 6,
                   cursor: 'pointer',
                 }}
@@ -505,7 +505,7 @@ export default function ProjectsPage({
 
             {showAddClassIndex && (
               <div style={{ display: 'flex', gap: 6, marginBottom: 12, background: '#f8fafc', padding: 8, borderRadius: 8, border: '1px solid #cbd5e1' }}>
-                <span style={{ display: 'flex', alignItems: 'center', padding: '0 10px', fontSize: 12, fontWeight: 700, color: '#4f46e5', background: '#e0e7ff', borderRadius: 6 }}>
+                <span style={{ display: 'flex', alignItems: 'center', padding: '0 10px', fontSize: 12, fontWeight: 700, color: 'var(--primary, #007d96)', background: 'var(--primary-soft, rgba(6, 182, 212, 0.14))', borderRadius: 6 }}>
                   Index {classIndices.length}
                 </span>
                 <input
@@ -525,7 +525,7 @@ export default function ProjectsPage({
                 <button
                   type="button"
                   onClick={handleAddClassIndex}
-                  style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: '#4f46e5', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+                  style={{ padding: '7px 14px', fontSize: 12, fontWeight: 650, color: '#fff', background: 'var(--primary, #0086a3)', border: 'none', borderRadius: 6, cursor: 'pointer' }}
                 >
                   Save
                 </button>
@@ -562,8 +562,8 @@ export default function ProjectsPage({
                         width: 26,
                         height: 26,
                         borderRadius: 6,
-                        background: '#e0e7ff',
-                        color: '#4338ca',
+                        background: 'var(--primary-soft, rgba(6, 182, 212, 0.14))',
+                        color: 'var(--primary, #007d96)',
                         fontWeight: 700,
                         fontSize: 12.5,
                       }}

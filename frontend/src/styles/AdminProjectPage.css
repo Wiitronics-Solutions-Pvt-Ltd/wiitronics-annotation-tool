@@ -1,59 +1,40 @@
 /* ================================
    ADMIN PROJECT PAGE
-   Light + Dark Theme
+   Light + Dark Theme (Wiitronics)
 ================================ */
 
 /* Theme variables */
 :root,
 [data-theme="light"] {
-  --admin-bg: #f5f7fb;
-  --admin-card: #ffffff;
-  --admin-panel: #ffffff;
-  --admin-text: #172033;
-  --admin-muted: #687386;
-  --admin-border: #e1e6ef;
-  --admin-hover: #f0f3f9;
-  --admin-input: #ffffff;
-  --admin-primary: #4f46e5;
-  --admin-primary-hover: #4338ca;
+  --admin-bg: var(--bg-page, #f4f7fb);
+  --admin-card: var(--bg-surface, #ffffff);
+  --admin-panel: var(--bg-surface, #ffffff);
+  --admin-text: var(--text-primary, #0b1f3a);
+  --admin-muted: var(--text-secondary, #3b5370);
+  --admin-border: var(--border, #dce5f0);
+  --admin-hover: var(--bg-surface-2, #f0f5fa);
+  --admin-input: var(--bg-surface, #ffffff);
+  --admin-primary: var(--brand-cyan-hover, #0086a3);
+  --admin-primary-hover: #006d85;
   --admin-danger: #dc2626;
   --admin-danger-bg: #fef2f2;
-  --admin-shadow: 0 5px 20px rgba(20, 30, 60, 0.06);
+  --admin-shadow: var(--shadow, 0 8px 24px rgba(11, 31, 58, 0.08));
 }
 
 [data-theme="dark"] {
-  --admin-bg: #101522;
-  --admin-card: #1a2232;
-  --admin-panel: #1a2232;
-  --admin-text: #edf1f7;
-  --admin-muted: #9ba8bc;
-  --admin-border: #303b50;
-  --admin-hover: #252f42;
-  --admin-input: #141c2b;
-  --admin-primary: #818cf8;
-  --admin-primary-hover: #6366f1;
+  --admin-bg: var(--bg-page, oklch(20.8% 0.042 265.755));
+  --admin-card: var(--bg-surface, oklch(27.9% 0.041 260.031));
+  --admin-panel: var(--bg-surface, oklch(27.9% 0.041 260.031));
+  --admin-text: var(--text-primary, #ffffff);
+  --admin-muted: var(--text-secondary, #cbd5e1);
+  --admin-border: var(--border, rgba(148, 163, 184, 0.22));
+  --admin-hover: var(--bg-surface-2, #273549);
+  --admin-input: var(--bg-surface-2, #273549);
+  --admin-primary: var(--brand-cyan, oklch(71.5% 0.143 215.221));
+  --admin-primary-hover: #38d2ed;
   --admin-danger: #f87171;
-  --admin-danger-bg: #3a2028;
-  --admin-shadow: 0 5px 20px rgba(0, 0, 0, 0.2);
-}
-
-/* System dark mode fallback */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --admin-bg: #101522;
-    --admin-card: #1a2232;
-    --admin-panel: #1a2232;
-    --admin-text: #edf1f7;
-    --admin-muted: #9ba8bc;
-    --admin-border: #303b50;
-    --admin-hover: #252f42;
-    --admin-input: #141c2b;
-    --admin-primary: #818cf8;
-    --admin-primary-hover: #6366f1;
-    --admin-danger: #f87171;
-    --admin-danger-bg: #3a2028;
-    --admin-shadow: 0 5px 20px rgba(0, 0, 0, 0.2);
-  }
+  --admin-danger-bg: rgba(220, 38, 38, 0.14);
+  --admin-shadow: var(--shadow, 0 10px 28px rgba(0, 0, 0, 0.35));
 }
 
 /* Main page */
@@ -444,16 +425,20 @@
   }
 }
 
+:root[data-theme='dark'] .primary-button {
+  color: var(--color-slate-900, oklch(20.8% 0.042 265.755));
+}
+
 .share-work-button {
   grid-column: 1 / -1;
   width: 100%;
   justify-content: center;
-  border-color: #6475ff;
-  color: #a9b5ff;
+  border-color: rgba(6, 182, 212, 0.45);
+  color: var(--admin-primary);
 }
 
 .share-work-button:hover {
-  background: #28345b;
+  background: var(--brand-soft, rgba(6, 182, 212, 0.12));
 }
 
 @media (max-width: 420px) {

@@ -1,6 +1,5 @@
 import {
   Activity,
-  Boxes,
   ChevronLeft,
   ChevronRight,
   FolderKanban,
@@ -10,6 +9,7 @@ import {
   Settings,
   Users,
 } from 'lucide-react'
+import { WiitronicsLogo } from '../common/WiitronicsLogo'
 import ThemeToggle from './ThemeToggle'
 
 export type WorkspacePageName =
@@ -60,14 +60,11 @@ export default function AppSidebar({
   return (
     <aside className={`app-sidebar ${collapsed ? 'sidebar-collapsed' : ''}`}>
       <div className="sidebar-brand">
-        <div className="brand-mark">
-          <Boxes size={23} />
-        </div>
-
-        {!collapsed && (
-          <div className="brand-copy">
-            <strong>Wiitronics</strong>
-            <span>Annotation Studio</span>
+        {!collapsed ? (
+          <WiitronicsLogo size="sm" subtitle="Annotation Studio" />
+        ) : (
+          <div className="brand-mark" aria-label="Wiitronics">
+            <span style={{ fontWeight: 900, fontSize: 13, letterSpacing: '0.02em' }}>WII</span>
           </div>
         )}
 

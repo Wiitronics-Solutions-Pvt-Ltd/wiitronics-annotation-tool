@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft, FolderKanban, RefreshCw, Plus, Upload, Trash2,
-  Image as ImageIcon, Share2,
+  Image as ImageIcon, Share2, Moon, Sun,
 } from 'lucide-react'
 
 import ProjectsPage from '../projects/ProjectsPage'
 import AdminShareWorkPage from './AdminShareWorkPage'
 import { formatApiErrorMessage } from '../../utils/apiError'
+import { useAppTheme } from '../../utils/theme'
 import '../../styles/AdminProjectPage.css'
 import { API_BASE } from '../../config/api'
 
@@ -25,13 +26,29 @@ type AdminProject = {
 
 type Props = {
   onBack: () => void
+  onSessionExpired?: () => void
+  mode?: 'list' | 'create'
+  onModeChange?: (mode: 'list' | 'create') => void
 }
 
-export default function AdminProjectPage({ onBack }: Props) {
+const ADMIN_SHARE_PROJECT_KEY = 'wiitronics-admin-share-project-id'
+
+export default function AdminProjectPage({
+  onBack,
+  onSessionExpired,
+  mode,
+  onModeChange,
+}: Props) {
+  const [theme, , toggleTheme] = useAppTheme()
   const [projects, setProjects] = useState<AdminProject[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [creating, setCreating] = useState(false)
+  const [localCreating, setLocalCreating] = useState(mode === 'create')
+  const creating = mode !== undefined ? mode === 'create' : localCreating
+  const setCreating = (next: boolean) => {
+    setLocalCreating(next)
+    onModeChange?.(next ? 'create' : 'list')
+  }
   const [actionId, setActionId] = useState<number | null>(null)
 
   const [uploadMode, setUploadMode] = useState<'replace' | 'add-on'>('replace')
@@ -55,16 +72,43 @@ export default function AdminProjectPage({ onBack }: Props) {
   const selectiveFileRef = useRef<HTMLInputElement>(null)
 
   // Share Work navigation state
-  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null)
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(ADMIN_SHARE_PROJECT_KEY)
+      if (!saved) return null
+      const parsed = Number(saved)
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+    } catch {
+      return null
+    }
+  })
 
-  const loadProjects = useCallback(async () => {
-    setLoading(true)
-    setError('')
+  useEffect(() => {
+    try {
+      if (selectedProjectId !== null) {
+        sessionStorage.setItem(ADMIN_SHARE_PROJECT_KEY, String(selectedProjectId))
+      } else {
+        sessionStorage.removeItem(ADMIN_SHARE_PROJECT_KEY)
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [selectedProjectId])
+
+  const loadProjects = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true)
+      setError('')
+    }
 
     try {
       const response = await fetch(`${API_BASE}/admin/projects/`, {
         credentials: 'include',
       })
+
+      if (response.status === 401) {
+        onSessionExpired?.()
+      }
 
       const result = await response.json().catch(() => ({}))
 
@@ -73,15 +117,36 @@ export default function AdminProjectPage({ onBack }: Props) {
       }
 
       setProjects(Array.isArray(result.projects) ? result.projects : [])
+      if (silent) setError('')
     } catch (err) {
-      setError(formatApiErrorMessage(err, 'Could not load admin projects.'))
+      if (!silent) {
+        setError(formatApiErrorMessage(err, 'Could not load admin projects.'))
+      }
     } finally {
-      setLoading(false)
+      if (!silent) {
+        setLoading(false)
+      }
     }
-  }, [])
+  }, [onSessionExpired])
 
   useEffect(() => {
-    void loadProjects()
+    void loadProjects(false)
+
+    const interval = window.setInterval(() => {
+      void loadProjects(true)
+    }, 10000)
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadProjects(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [loadProjects])
 
   async function handleUpload(files: FileList | null) {
@@ -278,8 +343,9 @@ export default function AdminProjectPage({ onBack }: Props) {
         projectId={selectedProjectId}
         onBack={() => {
           setSelectedProjectId(null)
-          void loadProjects()
+          void loadProjects(false)
         }}
+        onSessionExpired={onSessionExpired}
       />
     )
   }
@@ -328,6 +394,11 @@ export default function AdminProjectPage({ onBack }: Props) {
         </div>
 
         <div className="page-heading-actions">
+          <button className="secondary-button" type="button" onClick={toggleTheme}>
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+            <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+
           <button className="secondary-button" type="button" onClick={onBack}>
             <ArrowLeft size={16} /> Admin dashboard
           </button>
@@ -409,9 +480,9 @@ export default function AdminProjectPage({ onBack }: Props) {
                   padding: '9px 16px',
                   fontWeight: 650,
                   fontSize: 13,
-                  background: replaceSubMode === 'all' ? '#4f46e5' : 'rgba(255,255,255,0.06)',
-                  color: replaceSubMode === 'all' ? '#fff' : 'inherit',
-                  border: replaceSubMode === 'all' ? '1px solid #6366f1' : '1px solid var(--admin-border, #334155)',
+                  background: replaceSubMode === 'all' ? 'var(--admin-primary)' : 'var(--admin-hover)',
+                  color: replaceSubMode === 'all' ? (theme === 'dark' ? 'var(--color-slate-900, oklch(20.8% 0.042 265.755))' : '#fff') : 'inherit',
+                  border: replaceSubMode === 'all' ? '1px solid var(--admin-primary)' : '1px solid var(--admin-border)',
                   borderRadius: 8,
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
@@ -428,9 +499,9 @@ export default function AdminProjectPage({ onBack }: Props) {
                   padding: '9px 16px',
                   fontWeight: 650,
                   fontSize: 13,
-                  background: replaceSubMode === 'selective' ? '#4f46e5' : 'rgba(255,255,255,0.06)',
-                  color: replaceSubMode === 'selective' ? '#fff' : 'inherit',
-                  border: replaceSubMode === 'selective' ? '1px solid #6366f1' : '1px solid var(--admin-border, #334155)',
+                  background: replaceSubMode === 'selective' ? 'var(--admin-primary)' : 'var(--admin-hover)',
+                  color: replaceSubMode === 'selective' ? (theme === 'dark' ? 'var(--color-slate-900, oklch(20.8% 0.042 265.755))' : '#fff') : 'inherit',
+                  border: replaceSubMode === 'selective' ? '1px solid var(--admin-primary)' : '1px solid var(--admin-border)',
                   borderRadius: 8,
                   cursor: 'pointer',
                   transition: 'all 0.2s ease',
@@ -505,8 +576,8 @@ export default function AdminProjectPage({ onBack }: Props) {
                           position: 'relative',
                           borderRadius: 8,
                           overflow: 'hidden',
-                          border: isSelected ? '2px solid #6366f1' : '1px solid var(--admin-border, #334155)',
-                          background: isSelected ? 'rgba(99, 102, 241, 0.15)' : 'var(--admin-card, #1e293b)',
+                          border: isSelected ? '2px solid var(--admin-primary)' : '1px solid var(--admin-border)',
+                          background: isSelected ? 'var(--brand-soft, rgba(6, 182, 212, 0.14))' : 'var(--admin-card)',
                           cursor: 'pointer',
                           display: 'flex',
                           flexDirection: 'column',
@@ -528,7 +599,7 @@ export default function AdminProjectPage({ onBack }: Props) {
                             width: 20,
                             height: 20,
                             cursor: 'pointer',
-                            accentColor: '#4f46e5',
+                            accentColor: 'var(--admin-primary)',
                             zIndex: 10,
                           }}
                         />
@@ -641,7 +712,6 @@ export default function AdminProjectPage({ onBack }: Props) {
                     }
                     onClick={() => void handleReplaceSelective()}
                     style={{
-                      background: '#4f46e5',
                       padding: '8px 18px',
                       fontWeight: 650,
                       cursor: selectedImageIds.size === 0 || selectiveFiles.length === 0 || actionId !== null ? 'not-allowed' : 'pointer',

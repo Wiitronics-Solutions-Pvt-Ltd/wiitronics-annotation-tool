@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Moon, Sun } from 'lucide-react'
+import { TableViewWrapper } from '../../components/common/TableViewWrapper'
+import { useAppTheme } from '../../utils/theme'
 import '../../styles/AdminShareWorkPage.css'
 import { API_BASE } from '../../config/api'
 
 type Props = {
   projectId: number
   onBack: () => void
+  onSessionExpired?: () => void
 }
 
 type Project = {
@@ -49,7 +53,8 @@ type ShareData = {
   assignments: Assignment[]
 }
 
-export default function AdminShareWorkPage({ projectId, onBack }: Props) {
+export default function AdminShareWorkPage({ projectId, onBack, onSessionExpired }: Props) {
+  const [theme, , toggleTheme] = useAppTheme()
   const [data, setData] = useState<ShareData | null>(null)
   const [users, setUsers] = useState<User[]>([])
   const [allocations, setAllocations] = useState<Record<number, number>>({})
@@ -134,6 +139,10 @@ await loadData();
       },
     })
 
+    if (response.status === 401) {
+      onSessionExpired?.()
+    }
+
     const result = await response.json().catch(() => ({}))
 
     if (!response.ok) {
@@ -141,11 +150,13 @@ await loadData();
     }
 
     return result
-  }, [])
+  }, [onSessionExpired])
 
-  const loadData = useCallback(async () => {
-    setLoading(true)
-    setError('')
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true)
+      setError('')
+    }
 
     try {
       const [shareResult, userResult] = await Promise.all([
@@ -160,19 +171,43 @@ await loadData();
 
       setData(shareResult)
       setUsers(Array.isArray(userResult.users) ? userResult.users : [])
+      if (silent) setError('')
     } catch (err) {
-      setData(null)
-      setUsers([])
-      setError(err instanceof Error ? err.message : 'Unable to load Share Work.')
+      if (!silent) {
+        setData(null)
+        setUsers([])
+        setError(err instanceof Error ? err.message : 'Unable to load Share Work.')
+      }
     } finally {
-      setLoading(false)
+      if (!silent) {
+        setLoading(false)
+      }
     }
   }, [projectId, request])
 
   useEffect(() => {
     setAllocations({})
     setSuccess('')
-    void loadData()
+  }, [projectId])
+
+  useEffect(() => {
+    void loadData(false)
+
+    const interval = window.setInterval(() => {
+      void loadData(true)
+    }, 10000)
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadData(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [loadData])
 
   const allocatedNow = useMemo(
@@ -289,13 +324,20 @@ await loadData();
           <small>Project ID: {data.project.admin_project_id}</small>
         </div>
 
-        <button
-          className="share-refresh-button"
-          onClick={() => void loadData()}
-          disabled={loading || saving}
-        >
-          Refresh
-        </button>
+        <div className="share-header-actions">
+          <button type="button" className="share-refresh-button" onClick={toggleTheme}>
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            <span>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+
+          <button
+            className="share-refresh-button"
+            onClick={() => void loadData()}
+            disabled={loading || saving}
+          >
+            Refresh
+          </button>
+        </div>
       </header>
 
       {error && (
@@ -343,7 +385,7 @@ await loadData();
           </span>
         </div>
 
-        <div className="share-table-wrapper">
+        <TableViewWrapper title="Annotator Allocation">
           <table className="share-table">
             <thead>
               <tr>
@@ -403,7 +445,7 @@ await loadData();
               )}
             </tbody>
           </table>
-        </div>
+        </TableViewWrapper>
 
         <div className="share-submit-row">
           <button
@@ -430,7 +472,7 @@ await loadData();
     </div>
   </div>
 
-  <div className="share-table-wrapper">
+  <TableViewWrapper title="Assignment History">
     <table className="share-table">
       <thead>
         <tr>
@@ -496,7 +538,7 @@ await loadData();
         )}
       </tbody>
     </table>
-  </div>
+  </TableViewWrapper>
 </section>
 
     </main>
