@@ -1,5 +1,6 @@
 services:
   backend:
+    image: mithunamalini/backend:v1
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -20,6 +21,7 @@ services:
       - "host.docker.internal:host-gateway"
 
   frontend:
+    image: mithunamalini/frontend:v1
     build:
       context: ./frontend
       dockerfile: Dockerfile
