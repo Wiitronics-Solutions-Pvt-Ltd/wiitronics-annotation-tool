@@ -1,0 +1,2982 @@
+
+.ann-app {
+
+  --accent: oklch(71.5% 0.143 215.221);
+
+  --accent-hover: #0086a3;
+
+  --accent-soft: rgba(6, 182, 212, 0.15);
+
+
+
+  --background: var(--color-slate-900, oklch(20.8% 0.042 265.755));
+
+  --header: var(--color-slate-800, oklch(27.9% 0.041 260.031));
+
+  --panel: var(--color-slate-800, oklch(27.9% 0.041 260.031));
+
+  --panel-secondary: #273549;
+
+  --canvas: #0b1220;
+
+  --input: var(--color-slate-900, oklch(20.8% 0.042 265.755));
+
+
+
+  --border: rgba(148, 163, 184, 0.22);
+
+  --border-light: rgba(148, 163, 184, 0.34);
+
+
+
+  --text: #ffffff;
+
+  --text-secondary: #cbd5e1;
+
+  --text-muted: #94a3b8;
+
+
+
+  --green: #24cb91;
+
+  --red: #f05d69;
+
+  --blue: #4a9dff;
+
+
+
+  height: 100%;
+
+  min-height: 600px;
+
+  width: 100%;
+
+  display: flex;
+
+  flex-direction: column;
+
+  overflow: hidden;
+
+
+
+  background: var(--background);
+
+  color: var(--text);
+
+
+
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+
+  font-size: 13px;
+
+
+
+  transition:
+
+    background 0.2s ease,
+
+    color 0.2s ease;
+
+}
+
+
+
+.ann-app.light {
+
+  --accent: #0086a3;
+
+  --accent-hover: #006d85;
+
+  --accent-soft: rgba(6, 182, 212, 0.12);
+
+  color-scheme: light;
+
+
+
+  --background: #f4f7fb;
+
+  --header: #ffffff;
+
+  --panel: #ffffff;
+
+  --panel-secondary: #f0f5fa;
+
+  --canvas: #e9eff7;
+
+  --input: #ffffff;
+
+
+
+  --border: #dce5f0;
+
+  --border-light: #cbd8e8;
+
+
+
+  --text: #0b1f3a;
+
+  --text-secondary: #3b5370;
+
+  --text-muted: #64748b;
+
+
+
+  --green: #07865b;
+
+  --red: #c43d4d;
+
+  --blue: #286fc0;
+
+
+
+  background: var(--background);
+
+  color: var(--text);
+
+}
+
+
+
+.ann-app button,
+
+.ann-app input {
+
+  font: inherit;
+
+}
+
+
+
+.ann-app button {
+
+  cursor: pointer;
+
+  transition:
+
+    background 0.15s ease,
+
+    border-color 0.15s ease,
+
+    color 0.15s ease;
+
+}
+
+
+
+.ann-app button:disabled {
+
+  opacity: 0.4;
+
+  cursor: not-allowed;
+
+}
+
+
+
+.ann-app button:focus-visible,
+
+.ann-app input:focus-visible {
+
+  outline: 2px solid var(--accent);
+
+  outline-offset: 2px;
+
+}
+
+
+
+
+.ann-header {
+
+  height: 66px;
+
+  min-height: 66px;
+
+  flex-shrink: 0;
+
+
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+
+
+  padding: 0 22px;
+
+
+
+  background: var(--header);
+
+  border-bottom: 1px solid var(--border);
+
+}
+
+
+
+.ann-brand {
+
+  display: flex;
+
+  align-items: center;
+
+  flex-wrap: wrap;
+
+}
+
+
+
+.ann-brand strong {
+
+  font-size: 17px;
+
+  font-weight: 800;
+
+  letter-spacing: 1px;
+
+  color: var(--text);
+
+}
+
+
+
+.ann-brand span {
+
+  margin-left: 13px;
+
+  font-size: 12px;
+
+  color: var(--text-secondary);
+
+}
+
+
+
+.ann-brand small {
+
+  display: block;
+
+  width: 100%;
+
+  margin-top: 5px;
+
+  margin-left: 1px;
+
+  color: var(--text-muted);
+
+  font-size: 11px;
+
+}
+
+
+
+.ann-header-right {
+
+  display: flex;
+
+  align-items: center;
+
+  gap: 11px;
+
+  color: var(--text-secondary);
+
+  font-size: 12px;
+
+}
+
+
+
+.ann-online-dot {
+
+  width: 8px;
+
+  height: 8px;
+
+  flex-shrink: 0;
+
+  border-radius: 50%;
+
+  background: var(--green);
+
+  box-shadow: 0 0 8px rgba(36, 203, 145, 0.35);
+
+}
+
+
+
+.ann-header-right button {
+
+  padding: 9px 14px;
+
+  border: 1px solid var(--border-light);
+
+  border-radius: 7px;
+
+  background: var(--panel-secondary);
+
+  color: var(--text);
+
+}
+
+
+
+.ann-header-right button:first-of-type {
+
+  background: var(--accent);
+
+  border-color: var(--accent);
+
+  color: #ffffff;
+
+}
+
+
+
+.ann-header-right button:first-of-type:hover {
+
+  background: var(--accent-hover);
+
+}
+
+
+
+.ann-header-right button:disabled {
+
+  background: var(--panel-secondary);
+
+  border-color: var(--border);
+
+  color: var(--text-muted);
+
+}
+
+
+
+
+.ann-layout {
+
+  flex: 1;
+
+  min-height: 0;
+
+
+
+  display: grid;
+
+  grid-template-columns:
+
+    230px
+
+    minmax(300px, 1fr)
+
+    275px;
+
+
+
+  overflow: hidden;
+
+}
+
+
+
+
+
+.ann-sidebar {
+
+  min-width: 0;
+
+  min-height: 0;
+
+
+
+  display: flex;
+
+  flex-direction: column;
+
+  overflow: hidden;
+
+
+
+  background: var(--panel);
+
+  border-right: 1px solid var(--border);
+
+}
+
+
+
+.ann-panel-title {
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+  gap: 8px;
+
+
+
+  padding: 15px 14px 12px;
+
+
+
+  color: var(--text);
+
+  font-size: 12px;
+
+  font-weight: 600;
+
+}
+
+
+
+.ann-panel-title span {
+
+  color: var(--text-muted);
+
+  font-size: 10px;
+
+  font-weight: 400;
+
+}
+
+
+
+.ann-image-count {
+
+  padding: 11px 14px;
+
+  text-align: center;
+
+
+
+  border-top: 1px solid var(--border);
+
+  border-bottom: 1px solid var(--border);
+
+
+
+  color: var(--text-secondary);
+
+  font-size: 12px;
+
+  font-weight: 600;
+
+}
+
+
+
+.ann-thumbnails {
+
+  flex: 1;
+
+  min-height: 0;
+
+
+
+  overflow-y: auto;
+
+  padding: 10px;
+
+}
+
+
+
+.ann-thumb {
+
+  position: relative;
+
+  display: block;
+
+
+
+  width: 100%;
+
+  margin-bottom: 10px;
+
+  padding: 7px;
+
+
+
+  text-align: left;
+
+
+
+  background: var(--panel-secondary);
+
+  color: var(--text);
+
+
+
+  border: 1px solid transparent;
+
+  border-radius: 9px;
+
+}
+
+
+
+.ann-thumb:hover {
+
+  border-color: var(--border-light);
+
+}
+
+
+
+.ann-thumb.active {
+
+  background: var(--accent-soft);
+
+  border-color: var(--accent);
+
+}
+
+
+
+.ann-thumb img,
+
+.ann-thumb-placeholder {
+
+  width: 100%;
+
+  height: 105px;
+
+
+
+  display: grid;
+
+  place-items: center;
+
+
+
+  object-fit: contain;
+
+  border-radius: 6px;
+
+
+
+  background: var(--canvas);
+
+}
+
+
+
+.ann-thumb span {
+
+  display: block;
+
+  max-width: 100%;
+
+  overflow: hidden;
+
+  white-space: nowrap;
+
+  text-overflow: ellipsis;
+
+
+
+  padding: 8px 16px 3px 2px;
+
+
+
+  font-size: 11px;
+
+  color: var(--text-secondary);
+
+}
+
+
+
+.ann-thumb.active span {
+
+  color: var(--text);
+
+}
+
+
+
+.ann-status-dot {
+
+  position: absolute;
+
+  right: 11px;
+
+  bottom: 14px;
+
+
+
+  width: 8px;
+
+  height: 8px;
+
+  border-radius: 50%;
+
+}
+
+
+
+.ann-status-dot.annotated {
+
+  background: var(--green);
+
+}
+
+
+
+.ann-status-dot.unannotated {
+
+  background: var(--red);
+
+}
+
+
+
+.ann-status-dot.review {
+
+  background: var(--blue);
+
+}
+
+
+
+
+.ann-navigation {
+
+  display: flex;
+
+  gap: 7px;
+
+  padding: 10px;
+
+
+
+  border-top: 1px solid var(--border);
+
+}
+
+
+
+.ann-navigation button {
+
+  flex: 1;
+
+  min-width: 0;
+
+
+
+  padding: 10px 5px;
+
+
+
+  border: 1px solid var(--border-light);
+
+  border-radius: 7px;
+
+
+
+  background: var(--panel-secondary);
+
+  color: var(--text-secondary);
+
+
+
+  font-size: 10px;
+
+}
+
+
+
+.ann-navigation button:hover:not(:disabled) {
+
+  background: var(--accent-soft);
+
+  border-color: var(--accent);
+
+  color: var(--text);
+
+}
+
+
+
+
+.ann-main {
+
+  min-width: 0;
+
+  min-height: 0;
+
+
+
+  display: flex;
+
+  flex-direction: column;
+
+  overflow: hidden;
+
+
+
+  background: var(--canvas);
+
+}
+
+
+
+
+
+.ann-toolbar {
+
+  min-height: 60px;
+
+  flex-shrink: 0;
+
+
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+  gap: 10px;
+
+
+
+  padding: 9px 13px;
+
+
+
+  background: var(--panel);
+
+  border-bottom: 1px solid var(--border);
+
+}
+
+
+
+.ann-tool-group {
+
+  display: flex;
+
+  align-items: center;
+
+  flex-wrap: wrap;
+
+  gap: 6px;
+
+}
+
+
+
+.ann-tool-group button {
+
+  padding: 9px 11px;
+
+
+
+  border: 1px solid var(--border-light);
+
+  border-radius: 7px;
+
+
+
+  background: var(--panel-secondary);
+
+  color: var(--text);
+
+
+
+  font-size: 11px;
+
+  white-space: nowrap;
+
+}
+
+
+
+.ann-tool-group button:hover:not(:disabled) {
+
+  border-color: var(--accent);
+
+  background: var(--accent-soft);
+
+}
+
+
+
+.ann-tool-group button.chosen {
+
+  background: var(--accent);
+
+  border-color: var(--accent);
+
+  color: #ffffff;
+
+  box-shadow: 0 2px 8px rgba(99, 91, 219, 0.25);
+
+}
+
+
+
+.ann-zoom {
+
+  gap: 5px;
+
+}
+
+
+
+.ann-zoom button {
+
+  min-width: 34px;
+
+  padding: 9px;
+
+  font-size: 12px;
+
+}
+
+
+
+.ann-zoom span {
+
+  min-width: 42px;
+
+  text-align: center;
+
+  color: var(--text-secondary);
+
+  font-size: 10px;
+
+}
+
+
+
+
+.ann-canvas-area {
+
+  position: relative;
+
+  flex: 1;
+
+  min-height: 0;
+
+
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: center;
+
+
+
+  overflow: auto;
+
+
+
+  background-color: var(--canvas);
+
+  background-image: radial-gradient(
+
+    var(--border-light) 1px,
+
+    transparent 1px
+
+  );
+
+  background-size: 20px 20px;
+
+}
+
+
+
+.ann-canvas-wrap {
+
+  position: relative;
+
+
+
+  width: min(90%, 1000px);
+
+  max-height: 85%;
+
+
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: center;
+
+
+
+  transform-origin: center;
+
+}
+
+
+
+.ann-canvas-wrap img {
+
+  display: block;
+
+
+
+  width: 100%;
+
+  height: 100%;
+
+
+
+  object-fit: contain;
+
+
+
+  user-select: none;
+
+  pointer-events: none;
+
+}
+
+
+
+.ann-canvas-wrap svg {
+
+  position: absolute;
+
+  inset: 0;
+
+
+
+  width: 100%;
+
+  height: 100%;
+
+
+
+  overflow: visible;
+
+  touch-action: none;
+
+  cursor: crosshair;
+
+}
+
+
+
+
+.shape-box,
+
+.shape-polygon {
+
+  fill: rgba(38, 217, 155, 0.10);
+
+  stroke: #26d99b;
+
+  stroke-width: 2.5px;
+
+
+
+  vector-effect: non-scaling-stroke;
+
+  cursor: pointer;
+
+}
+
+
+
+.shape-freehand {
+
+  fill: none;
+
+  stroke: #26d99b;
+
+  stroke-width: 2.5px;
+
+
+
+  vector-effect: non-scaling-stroke;
+
+  cursor: pointer;
+
+}
+
+
+
+.shape-selected {
+
+  stroke: #ffca58;
+
+  stroke-width: 3.5px;
+
+}
+
+
+
+.shape-draft {
+
+  fill: rgba(89, 139, 255, 0.10);
+
+  stroke: #78a5ff;
+
+  stroke-width: 2.5px;
+
+  stroke-dasharray: 7 4;
+
+
+
+  vector-effect: non-scaling-stroke;
+
+}
+
+
+
+
+.ann-empty {
+
+  text-align: center;
+
+  color: var(--text-muted);
+
+  padding: 20px;
+
+}
+
+
+
+.ann-empty div {
+
+  font-size: 52px;
+
+  color: var(--text-muted);
+
+}
+
+
+
+.ann-empty h2 {
+
+  margin: 12px 0 8px;
+
+  color: var(--text);
+
+  font-size: 18px;
+
+  font-weight: 650;
+
+}
+
+
+
+.ann-empty p {
+
+  font-size: 12px;
+
+  color: var(--text-secondary);
+
+}
+
+
+
+
+
+.ann-canvas-footer {
+
+  min-height: 36px;
+
+  flex-shrink: 0;
+
+
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+  gap: 10px;
+
+
+
+  padding: 0 14px;
+
+
+
+  border-top: 1px solid var(--border);
+
+  background: var(--panel);
+
+
+
+  color: var(--text-muted);
+
+  font-size: 10px;
+
+}
+
+
+
+
+
+.ann-properties {
+
+  min-width: 0;
+
+  min-height: 0;
+
+
+
+  display: flex;
+
+  flex-direction: column;
+
+  overflow-y: auto;
+
+
+
+  background: var(--panel);
+
+  border-left: 1px solid var(--border);
+
+}
+
+
+
+.ann-section {
+
+  padding: 0 13px 15px;
+
+  border-bottom: 1px solid var(--border);
+
+}
+
+
+
+.ann-section .ann-panel-title {
+
+  padding: 17px 0 12px;
+
+}
+
+
+
+
+.ann-status-buttons {
+
+  display: grid;
+
+  gap: 7px;
+
+}
+
+
+
+.ann-status-buttons button {
+
+  padding: 11px 10px;
+
+
+
+  border: 1px solid var(--border-light);
+
+  border-radius: 7px;
+
+
+
+  background: var(--panel-secondary);
+
+  color: var(--text-secondary);
+
+
+
+  text-align: left;
+
+  font-size: 11px;
+
+}
+
+
+
+.ann-status-buttons button:hover {
+
+  border-color: var(--border-light);
+
+}
+
+
+
+.ann-status-buttons button.annotated.selected {
+
+  border-color: var(--green);
+
+  color: #5be0ae;
+
+  background: rgba(36, 203, 145, 0.12);
+
+}
+
+
+
+.ann-status-buttons button.unannotated.selected {
+
+  border-color: var(--red);
+
+  color: #ff8992;
+
+  background: rgba(240, 93, 105, 0.12);
+
+}
+
+
+
+.ann-status-buttons button.review\.selected {
+
+  border-color: var(--blue);
+
+  color: #83bdff;
+
+  background: rgba(74, 157, 255, 0.12);
+
+}
+
+
+
+
+.ann-class,
+
+.ann-object {
+
+  width: 100%;
+
+
+
+  display: flex;
+
+  align-items: center;
+
+  gap: 9px;
+
+
+
+  margin-bottom: 6px;
+
+  padding: 9px;
+
+
+
+  border: 1px solid transparent;
+
+  border-radius: 7px;
+
+
+
+  background: var(--panel-secondary);
+
+  color: var(--text);
+
+
+
+  text-align: left;
+
+  font-size: 11px;
+
+}
+
+
+
+.ann-class:hover,
+
+.ann-object:hover {
+
+  border-color: var(--border-light);
+
+}
+
+
+
+.ann-class.selected,
+
+.ann-object.selected {
+
+  border-color: var(--accent);
+
+  background: var(--accent-soft);
+
+}
+
+
+
+.ann-class span,
+
+.ann-object span {
+
+  width: 23px;
+
+  height: 23px;
+
+  flex-shrink: 0;
+
+
+
+  display: grid;
+
+  place-items: center;
+
+
+
+  border-radius: 5px;
+
+
+
+  background: var(--border-light);
+
+  color: var(--text);
+
+
+
+  font-size: 10px;
+
+}
+
+
+
+.ann-class b {
+
+  margin-left: auto;
+
+  color: var(--green);
+
+}
+
+
+
+
+
+.ann-add-class {
+
+  display: flex;
+
+  gap: 7px;
+
+  margin-top: 9px;
+
+}
+
+
+
+.ann-add-class input {
+
+  min-width: 0;
+
+  flex: 1;
+
+
+
+  padding: 10px;
+
+
+
+  border: 1px solid var(--border-light);
+
+  border-radius: 7px;
+
+
+
+  background: var(--input);
+
+  color: var(--text);
+
+
+
+  font-size: 11px;
+
+}
+
+
+
+.ann-add-class input::placeholder {
+
+  color: var(--text-muted);
+
+}
+
+
+
+.ann-add-class input:focus {
+
+  border-color: var(--accent);
+
+  outline: none;
+
+}
+
+
+
+.ann-add-class button {
+
+  padding: 0 13px;
+
+
+
+  border: 0;
+
+  border-radius: 7px;
+
+
+
+  background: var(--accent);
+
+  color: #ffffff;
+
+
+
+  font-size: 11px;
+
+}
+
+
+
+.ann-add-class button:hover {
+
+  background: var(--accent-hover);
+
+}
+
+
+
+
+
+.ann-object small {
+
+  margin-left: auto;
+
+  color: var(--text-muted);
+
+  font-size: 10px;
+
+}
+
+
+
+
+
+.ann-delete,
+
+.ann-delete-all {
+
+  width: 100%;
+
+  margin-top: 8px;
+
+  padding: 10px;
+
+
+
+  border: 1px solid rgba(240, 93, 105, 0.35);
+
+  border-radius: 7px;
+
+
+
+  background: rgba(240, 93, 105, 0.10);
+
+  color: #ff929c;
+
+
+
+  font-size: 11px;
+
+}
+
+
+
+.ann-delete:hover:not(:disabled) {
+
+  background: rgba(240, 93, 105, 0.20);
+
+}
+
+
+
+.ann-delete-all {
+
+  border-color: transparent;
+
+  background: transparent;
+
+  text-align: left;
+
+}
+
+
+
+.ann-delete-all:hover:not(:disabled) {
+
+  background: rgba(240, 93, 105, 0.08);
+
+}
+
+
+
+
+
+.ann-label-section pre {
+
+  max-height: 180px;
+
+  overflow: auto;
+
+
+
+  padding: 12px;
+
+
+
+  border: 1px solid var(--border);
+
+  border-radius: 7px;
+
+
+
+  background: var(--canvas);
+
+  color: #a9e5cb;
+
+
+
+  white-space: pre-wrap;
+
+  overflow-wrap: anywhere;
+
+
+
+  font: 10px/1.7 Consolas, monospace;
+
+}
+
+
+
+.ann-label-section small {
+
+  display: block;
+
+  margin-top: 8px;
+
+
+
+  color: var(--text-muted);
+
+
+
+  font-size: 9px;
+
+  line-height: 1.6;
+
+}
+
+
+
+
+
+.ann-footer {
+
+  min-height: 38px;
+
+  flex-shrink: 0;
+
+
+
+  display: flex;
+
+  align-items: center;
+
+  justify-content: space-between;
+
+  gap: 12px;
+
+
+
+  padding: 6px 14px;
+
+
+
+  border-top: 1px solid var(--border);
+
+  background: var(--panel);
+
+
+
+  color: var(--text-secondary);
+
+  font-size: 10px;
+
+}
+
+
+
+.ann-footer div {
+
+  display: flex;
+
+  align-items: center;
+
+  gap: 15px;
+
+  flex-wrap: wrap;
+
+}
+
+
+
+.green-text {
+
+  color: var(--green);
+
+}
+
+
+
+.red-text {
+
+  color: var(--red);
+
+}
+
+
+
+.blue-text {
+
+  color: var(--blue);
+
+}
+
+
+
+
+
+
+.ann-app.light .ann-header,
+
+.ann-app.light .ann-toolbar,
+
+.ann-app.light .ann-footer,
+
+.ann-app.light .ann-canvas-footer {
+
+  background: #ffffff;
+
+  color: #59627a;
+
+}
+
+
+
+.ann-app.light .ann-sidebar,
+
+.ann-app.light .ann-properties {
+
+  background: #ffffff;
+
+}
+
+
+
+.ann-app.light .ann-main {
+
+  background: #eef0f6;
+
+}
+
+
+
+.ann-app.light .ann-canvas-area {
+
+  background-color: #eef0f6;
+
+  background-image: radial-gradient(
+
+    #d6dbe8 1px,
+
+    transparent 1px
+
+  );
+
+}
+
+
+
+.ann-app.light .ann-thumb {
+
+  background: #f5f6fa;
+
+  color: #30364d;
+
+}
+
+
+
+.ann-app.light .ann-thumb.active {
+
+  background: #efedff;
+
+  border-color: #786df0;
+
+}
+
+
+
+.ann-app.light .ann-thumb img,
+
+.ann-app.light .ann-thumb-placeholder {
+
+  background: #e9ecf3;
+
+}
+
+
+
+.ann-app.light .ann-navigation button,
+
+.ann-app.light .ann-tool-group button,
+
+.ann-app.light .ann-header-right button {
+
+  background: #ffffff;
+
+  border-color: #d9deea;
+
+  color: #39415a;
+
+}
+
+
+
+.ann-app.light .ann-tool-group button.chosen {
+
+  background: #5b50d6;
+
+  border-color: #5b50d6;
+
+  color: #ffffff;
+
+}
+
+
+
+.ann-app.light .ann-status-buttons button,
+
+.ann-app.light .ann-class,
+
+.ann-app.light .ann-object {
+
+  background: #f5f6fa;
+
+  border-color: #e2e5ee;
+
+  color: #3d455d;
+
+}
+
+
+
+.ann-app.light .ann-class.selected,
+
+.ann-app.light .ann-object.selected {
+
+  background: #efedff;
+
+  border-color: #786df0;
+
+  color: #4038a8;
+
+}
+
+
+
+.ann-app.light .ann-class span,
+
+.ann-app.light .ann-object span {
+
+  background: #e5e7f5;
+
+  color: #4e4a9f;
+
+}
+
+
+
+.ann-app.light .ann-status-buttons button.annotated.selected {
+
+  background: #e7f8f1;
+
+  border-color: #20ae7c;
+
+  color: #08794f;
+
+}
+
+
+
+.ann-app.light .ann-status-buttons button.unannotated.selected {
+
+  background: #fff0f1;
+
+  border-color: #e35b68;
+
+  color: #b72e40;
+
+}
+
+
+
+.ann-app.light .ann-status-buttons button.review\.selected {
+
+  background: #eaf3ff;
+
+  border-color: #5599ed;
+
+  color: #2167b8;
+
+}
+
+
+
+.ann-app.light .ann-add-class input {
+
+  background: #ffffff;
+
+  border-color: #d9deea;
+
+  color: #252a40;
+
+}
+
+
+
+.ann-app.light .ann-add-class input::placeholder {
+
+  color: #8991a5;
+
+}
+
+
+
+.ann-app.light .ann-delete {
+
+  background: #fff0f1;
+
+  border-color: #f0c5ca;
+
+  color: #b72e40;
+
+}
+
+
+
+.ann-app.light .ann-delete-all {
+
+  color: #b72e40;
+
+}
+
+
+
+.ann-app.light .ann-label-section pre {
+
+  background: #f1f3f8;
+
+  border-color: #e2e6ef;
+
+  color: #176d50;
+
+}
+
+
+
+.ann-app.light .shape-box,
+
+.ann-app.light .shape-polygon {
+
+  fill: rgba(20, 174, 125, 0.10);
+
+  stroke: #0b9d70;
+
+}
+
+
+
+.ann-app.light .shape-freehand {
+
+  stroke: #0b9d70;
+
+}
+
+
+
+.ann-app.light .shape-selected {
+
+  stroke: #d28a13;
+
+}
+
+
+
+.ann-app.light .shape-draft {
+
+  fill: rgba(91, 130, 230, 0.12);
+
+  stroke: #557fe0;
+
+}
+
+
+
+
+
+
+.ann-app \* {
+
+  scrollbar-width: thin;
+
+  scrollbar-color: var(--border-light) transparent;
+
+}
+
+
+
+.ann-app ::-webkit-scrollbar {
+
+  width: 7px;
+
+  height: 7px;
+
+}
+
+
+
+.ann-app ::-webkit-scrollbar-track {
+
+  background: transparent;
+
+}
+
+
+
+.ann-app ::-webkit-scrollbar-thumb {
+
+  background: var(--border-light);
+
+  border-radius: 10px;
+
+}
+
+
+
+.ann-app ::-webkit-scrollbar-thumb:hover {
+
+  background: var(--text-muted);
+
+}
+/* Auto Save toggle — append to AnnotationTool.css */
+
+.ann-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ann-autosave-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.ann-autosave-toggle input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ann-toggle-slider {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 21px;
+  flex: 0 0 38px;
+  border-radius: 999px;
+  background: #9299a8;
+  transition: background 180ms ease;
+}
+
+.ann-toggle-slider::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 180ms ease;
+}
+
+.ann-autosave-toggle input:checked + .ann-toggle-slider {
+  background: var(--accent);
+}
+
+.ann-autosave-toggle input:checked + .ann-toggle-slider::before {
+  transform: translateX(17px);
+}
+
+.ann-autosave-toggle input:focus-visible + .ann-toggle-slider {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.ann-autosave-state {
+  min-width: 20px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.ann-autosave-toggle input:checked ~ .ann-autosave-state {
+  color: var(--green);
+}
+
+.ann-app.light .ann-autosave-toggle {
+  color: #59627a;
+}
+
+@media (max-width: 700px) {
+  .ann-header-right {
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+
+  .ann-autosave-toggle {
+    gap: 5px;
+    font-size: 10px;
+  }
+}
+
+.ann-ai-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 9px;
+  background: var(--panel-bg);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: 0.2s ease;
+}
+
+.ann-ai-toggle.ai-active {
+  background: rgba(35, 202, 140, 0.12);
+  border-color: #23ca8c;
+  color: #159967;
+}
+
+.ann-ai-toggle:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ann-ai-state {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ai-prediction-badge {
+  margin-left: auto;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(35, 202, 140, 0.12);
+  color: #159967;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+
+/* Append these rules to frontend/src/styles/AnnotationTool.css.
+   SVG coordinates use viewBox="0 0 1 1"; font size is set in JSX
+   using SVG user units, not CSS px. */
+
+.ai-predicted-box {
+  stroke: #00c98d !important;
+  stroke-width: 2px !important;
+  vector-effect: non-scaling-stroke;
+  fill: rgba(0, 201, 141, 0.08);
+}
+
+.ai-predicted-box.shape-selected {
+  stroke: oklch(71.5% 0.143 215.221) !important;
+  stroke-width: 2.5px !important;
+  fill: rgba(6, 182, 212, 0.14);
+}
+
+.ai-box-label-bg {
+  fill: #07885f;
+  stroke: #ffffff;
+  stroke-width: 0.001;
+  paint-order: stroke fill;
+}
+
+.ai-box-label {
+  fill: #ffffff;
+  stroke: none;
+  font-weight: 700;
+  pointer-events: none;
+  dominant-baseline: auto;
+}
+
+
+
+@media (max-width: 1100px) {
+
+  .ann-layout {
+
+    grid-template-columns:
+
+      190px
+
+      minmax(250px, 1fr)
+
+      235px;
+
+  }
+
+
+
+  .ann-toolbar {
+
+    flex-wrap: wrap;
+
+  }
+
+
+
+  .ann-tool-group button {
+
+    padding: 8px;
+
+    font-size: 10px;
+
+  }
+
+}
+
+
+
+@media (max-width: 800px) {
+
+  .ann-layout {
+
+    grid-template-columns:
+
+      145px
+
+      minmax(200px, 1fr);
+
+  }
+
+
+
+  .ann-properties {
+
+    display: none;
+
+  }
+
+
+
+  .ann-header {
+
+    padding: 0 12px;
+
+  }
+
+
+
+  .ann-header-right {
+
+    gap: 6px;
+
+  }
+
+
+
+  .ann-brand strong {
+
+    font-size: 14px;
+
+  }
+
+
+
+  .ann-brand span {
+
+    font-size: 10px;
+
+  }
+
+
+
+  .ann-footer {
+
+    align-items: flex-start;
+
+    flex-direction: column;
+
+  }
+
+}
+
+
+
+@media (max-width: 520px) {
+
+  .ann-app {
+
+    min-height: 560px;
+
+  }
+
+
+
+  .ann-layout {
+
+    grid-template-columns:
+
+      105px
+
+      minmax(0, 1fr);
+
+  }
+
+
+
+  .ann-thumb img,
+
+  .ann-thumb-placeholder {
+
+    height: 65px;
+
+  }
+
+
+
+  .ann-toolbar {
+
+    align-items: flex-start;
+
+  }
+
+
+
+  .ann-tool-group {
+
+    gap: 4px;
+
+  }
+
+
+
+  .ann-tool-group button {
+
+    padding: 7px;
+
+    font-size: 9px;
+
+  }
+
+
+
+  .ann-header-right button {
+
+    padding: 7px;
+
+    font-size: 10px;
+
+  }
+
+
+
+  .ann-canvas-footer {
+
+    font-size: 9px;
+
+  }
+
+}
+
+
+/* =====================================================
+   FINAL LAYOUT + SHARED WIITRONICS TYPOGRAPHY
+   ===================================================== */
+
+.ann-app {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+  font-size: 13px;
+}
+
+.ann-app *,
+.ann-app *::before,
+.ann-app *::after {
+  box-sizing: border-box;
+  font-family: inherit;
+}
+
+.ann-app button,
+.ann-app input {
+  font-family: inherit;
+}
+
+/* The annotation workspace must fit its parent instead of making the page scroll. */
+.ann-layout {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 0;
+  grid-template-columns: 232px minmax(0, 1fr) 276px;
+  overflow: hidden;
+}
+
+/* Keep the thumbnail header and navigation fixed; only thumbnails scroll. */
+.ann-sidebar {
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.ann-thumbnails {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 12px;
+  scrollbar-gutter: stable;
+}
+
+.ann-thumb {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  margin: 0 0 10px;
+  display: block;
+}
+
+.ann-thumb img,
+.ann-thumb-placeholder {
+  display: grid;
+  width: 100%;
+  height: 124px;
+  place-items: center;
+  object-fit: contain;
+  background: var(--canvas);
+  border-radius: 7px;
+}
+
+.ann-thumb span {
+  padding: 9px 18px 3px 2px;
+  line-height: 1.45;
+  font-size: 12px;
+}
+
+.ann-navigation {
+  flex: 0 0 auto;
+}
+
+/* Main canvas uses measured image dimensions from AnnotationTool.tsx. */
+.ann-main {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+/* Canvas Area: Allows full scrolling in all directions without clipping */
+.ann-canvas-area {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  padding: 24px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* Canvas Wrapper: Sized dynamically by React, centered via margin: auto */
+.ann-canvas-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  margin: auto;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.45);
+  border-radius: 4px;
+}
+
+/* Image & SVG: Always stretch 1:1 to wrapper */
+.ann-canvas-wrap img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  user-select: none;
+  pointer-events: none;
+  border-radius: 4px;
+}
+
+.ann-canvas-wrap svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.ann-properties {
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Improve readability and maintain the same font used by the workspace sidebar. */
+.ann-panel-title,
+.ann-image-count,
+.ann-thumb,
+.ann-navigation button,
+.ann-tool-group button,
+.ann-status-buttons button,
+.ann-class,
+.ann-object,
+.ann-add-class input,
+.ann-add-class button,
+.ann-footer,
+.ann-canvas-footer {
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+  letter-spacing: 0;
+}
+
+.ann-panel-title {
+  font-size: 13px;
+}
+
+.ann-tool-group button,
+.ann-status-buttons button,
+.ann-class,
+.ann-object,
+.ann-add-class input,
+.ann-add-class button {
+  font-size: 12px;
+}
+
+.ann-footer,
+.ann-canvas-footer {
+  font-size: 11px;
+}
+
+/* Smaller screens retain a usable canvas and independently scrolling image list. */
+@media (max-width: 1100px) {
+  .ann-layout {
+    grid-template-columns: 190px minmax(0, 1fr) 235px;
+  }
+
+  .ann-thumb img,
+  .ann-thumb-placeholder {
+    height: 108px;
+  }
+}
+
+@media (max-width: 800px) {
+  .ann-layout {
+    grid-template-columns: 145px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .ann-layout {
+    grid-template-columns: 112px minmax(0, 1fr);
+  }
+
+  .ann-thumb img,
+  .ann-thumb-placeholder {
+    height: 70px;
+  }
+
+  .ann-canvas-area {
+    padding: 12px;
+  }
+}
+
+
+/* =====================================================
+   CANVAS + RIGHT PANEL REFINEMENT
+   ===================================================== */
+
+.ann-app {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ann-layout {
+  flex: 1 1 0;
+  height: 0;
+  min-height: 0;
+  grid-template-columns: 232px minmax(0, 1fr) 276px;
+  overflow: hidden;
+}
+
+.ann-main,
+.ann-sidebar,
+.ann-properties {
+  min-height: 0;
+  height: 100%;
+}
+
+.ann-thumbnails {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.ann-thumb {
+  width: 100%;
+  display: block;
+  padding: 8px;
+}
+
+.ann-thumb img,
+.ann-thumb-placeholder {
+  display: grid;
+  width: 100%;
+  height: 124px;
+  place-items: center;
+  object-fit: contain;
+  background: var(--canvas);
+}
+
+.ann-canvas-area {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overscroll-behavior: contain;
+}
+
+.ann-canvas-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+  margin: auto;
+  transform-origin: center center;
+}
+
+.ann-canvas-wrap img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+}
+
+.ann-canvas-wrap svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Compact status selector: three small, clear toggle options. */
+.ann-status-buttons.ann-status-toggle {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ann-status-toggle button {
+  min-width: 0;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 5px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ann-status-indicator {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ann-status-toggle button.annotated.selected {
+  color: var(--green);
+  border-color: var(--green);
+  background: rgba(36, 203, 145, 0.10);
+}
+
+.ann-status-toggle button.unannotated.selected {
+  color: var(--red);
+  border-color: var(--red);
+  background: rgba(240, 93, 105, 0.10);
+}
+
+.ann-status-toggle button.review.selected {
+  color: var(--blue);
+  border-color: var(--blue);
+  background: rgba(74, 157, 255, 0.10);
+}
+
+.ann-properties {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.ann-properties .ann-section {
+  padding-bottom: 14px;
+}
+
+.ann-label-section pre {
+  min-height: 58px;
+  max-height: 150px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.ann-properties .ann-panel-title {
+  font-size: 13px;
+}
+
+.ann-class,
+.ann-object {
+  font-size: 12px;
+  min-height: 38px;
+}
+
+.ann-footer,
+.ann-canvas-footer {
+  font-size: 11px;
+}
+
+/* Light theme status toggle contrast. */
+.ann-app.light .ann-status-toggle button {
+  background: #f5f6fa;
+  border-color: #e0e4ee;
+  color: #58617a;
+}
+.ann-app.light .ann-status-toggle button.annotated.selected {
+  color: #08794f;
+  border-color: #20ae7c;
+  background: #e7f8f1;
+}
+.ann-app.light .ann-status-toggle button.unannotated.selected {
+  color: #b72e40;
+  border-color: #e35b68;
+  background: #fff0f1;
+}
+.ann-app.light .ann-status-toggle button.review.selected {
+  color: #2167b8;
+  border-color: #5599ed;
+  background: #eaf3ff;
+}
+
+@media (max-width: 1100px) {
+  .ann-layout { grid-template-columns: 190px minmax(0, 1fr) 235px; }
+  .ann-thumb img, .ann-thumb-placeholder { height: 108px; }
+}
+@media (max-width: 800px) {
+  .ann-layout { grid-template-columns: 145px minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .ann-layout { grid-template-columns: 112px minmax(0, 1fr); }
+  .ann-thumb img, .ann-thumb-placeholder { height: 70px; }
+  .ann-canvas-area { padding: 12px; }
+  .ann-status-toggle button { font-size: 10px; gap: 4px; }
+}
+
+/* =====================================================
+   FINAL INTERACTION + EXPORT SCREEN OVERRIDES
+   ===================================================== */
+.ann-canvas-area {
+  overscroll-behavior: contain;
+  cursor: grab;
+}
+.ann-canvas-area:active { cursor: grabbing; }
+.ann-canvas-wrap { flex: 0 0 auto; margin: auto; }
+.ann-canvas-wrap img { object-fit: fill; }
+
+.ann-status-summary { display: flex; flex-direction: column; gap: 9px; }
+.ann-status-pill {
+  min-height: 38px; display: flex; align-items: center; gap: 9px;
+  padding: 9px 11px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--panel-secondary);
+  color: var(--text); font-size: 12px; font-weight: 650;
+}
+.ann-status-pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.ann-status-pill.annotated { color: var(--green); border-color: var(--green); background: rgba(36,203,145,.08); }
+.ann-status-pill.unannotated { color: var(--red); }
+.ann-status-pill.review { color: var(--blue); border-color: var(--blue); background: rgba(74,157,255,.08); }
+.ann-review-button {
+  min-height: 34px; padding: 7px 10px; border: 1px solid var(--border-light);
+  border-radius: 7px; background: var(--panel); color: var(--text-secondary);
+  font-size: 11px; font-weight: 600;
+}
+.ann-review-button:hover:not(:disabled), .ann-review-button.selected {
+  color: var(--blue); border-color: var(--blue); background: rgba(74,157,255,.09);
+}
+
+.ann-export-backdrop {
+  position: fixed; inset: 0; z-index: 10000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(12,18,30,.58); backdrop-filter: blur(3px);
+}
+.ann-export-modal {
+  width: min(590px, 100%); max-height: min(90vh, 760px); overflow-y: auto;
+  padding: 23px; border: 1px solid var(--border-light); border-radius: 16px;
+  background: var(--panel); color: var(--text);
+  box-shadow: 0 22px 70px rgba(0,0,0,.28);
+}
+.ann-export-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; margin-bottom: 18px; }
+.ann-export-heading h2 { margin: 0; font-size: 20px; font-weight: 750; }
+.ann-export-heading p { margin: 6px 0 0; color: var(--text-muted); font-size: 12px; }
+.ann-export-heading > button { width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-secondary); color: var(--text); font-size: 20px; }
+.ann-export-stats { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; margin-bottom: 20px; }
+.ann-export-stats div { display: flex; flex-direction: column; gap: 5px; padding: 12px 9px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel-secondary); }
+.ann-export-stats b { font-size: 21px; color: var(--text); }
+.ann-export-stats span { color: var(--text-muted); font-size: 10px; }
+.ann-export-label { display: block; margin: 17px 0 8px; color: var(--text); font-size: 12px; font-weight: 700; }
+.ann-export-options { display: grid; gap: 8px; }
+.ann-export-options label { display: flex; align-items: flex-start; gap: 9px; padding: 10px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-secondary); color: var(--text-secondary); font-size: 12px; line-height: 1.45; cursor: pointer; }
+.ann-export-options input { accent-color: var(--accent); margin-top: 2px; }
+.ann-split-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; }
+.ann-split-grid label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 11px; }
+.ann-split-grid input { width: 100%; min-width: 0; padding: 9px; border: 1px solid var(--border-light); border-radius: 7px; background: var(--input); color: var(--text); }
+.ann-export-total { margin-top: 9px; text-align: right; font-size: 11px; font-weight: 700; }
+.ann-export-total.valid { color: var(--green); }
+.ann-export-total.invalid { color: var(--red); }
+.ann-export-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 22px; }
+.ann-export-actions button { min-height: 39px; padding: 9px 15px; border-radius: 8px; font-size: 12px; font-weight: 650; }
+.ann-export-cancel { border: 1px solid var(--border-light); background: var(--panel-secondary); color: var(--text); }
+.ann-export-download { border: 1px solid var(--accent); background: var(--accent); color: #fff; }
+.ann-export-download:disabled { opacity: .45; cursor: not-allowed; }
+.ann-app.light .ann-export-modal { background: #fff; color: #252a40; }
+.ann-app.light .ann-export-stats div, .ann-app.light .ann-export-options label { background: #f5f6fa; }
+
+@media (max-width: 560px) {
+  .ann-export-modal { padding: 16px; }
+  .ann-export-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ann-split-grid { grid-template-columns: 1fr; }
+}
+
+.ann-model-upload-btn,
+.ann-model-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: Inter, "Segoe UI", Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 0.2s ease;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ann-model-upload-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ann-model-upload-btn.has-model {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ann-model-upload-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ann-model-delete-btn {
+  border-color: rgba(240, 93, 105, 0.45);
+  background: rgba(240, 93, 105, 0.12);
+  color: var(--red);
+}
+
+.ann-model-delete-btn:hover {
+  border-color: var(--red);
+  background: rgba(240, 93, 105, 0.22);
+}
+
+.ann-model-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ann-model-inline-delete {
+  padding: 2px 8px;
+  border: 1px solid rgba(240, 93, 105, 0.45);
+  border-radius: 6px;
+  background: rgba(240, 93, 105, 0.12);
+  color: var(--red);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ann-model-inline-delete:hover {
+  background: rgba(240, 93, 105, 0.22);
+}
+
+.ann-model-meta {
+  margin-bottom: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--panel-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ann-model-map-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.ann-model-map-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel-secondary);
+}
+
+.ann-model-map-row.is-mapped {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ann-model-map-src {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ann-model-map-idx {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.ann-model-map-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ann-model-map-select,
+.ann-object-select {
+  max-width: 132px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-light);
+  background: var(--input);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.ann-model-map-select:focus,
+.ann-object-select:focus {
+  border-color: var(--accent);
+}
+
+.ann-model-map-select option,
+.ann-object-select option {
+  background: var(--panel);
+  color: var(--text);
+}

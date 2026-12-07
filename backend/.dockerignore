@@ -1,0 +1,12 @@
+.venv
+.venv_old
+node_modules
+__pycache__
+*.pyc
+.env
+.env.*
+!.env.example
+secrets
+app/secrets
+debug_predictions
+*.log
