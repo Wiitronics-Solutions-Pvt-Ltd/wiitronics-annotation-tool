@@ -114,9 +114,6 @@ export default function ProjectsPage({
     useState<CreatedProject | null>(null)
 
   const fileInput = useRef<HTMLInputElement>(null)
-
-  // Chromium-based browsers support selecting an entire folder
-  // through the webkitdirectory attribute.
   useEffect(() => {
     const input = fileInput.current
     if (!input) return
@@ -194,8 +191,6 @@ export default function ProjectsPage({
       body.append('upload_type', uploadType)
       body.append('project_classes', JSON.stringify(classIndices))
 
-      // No dataset_name is sent. The backend derives it from
-      // the project name.
       for (const file of files) {
         const relativePath =
           'webkitRelativePath' in file &&
@@ -224,7 +219,7 @@ export default function ProjectsPage({
       )
 
       if (onProjectCreated) {
-        // Automatically transition back to projects list after brief delay or immediately
+       
         setTimeout(() => {
           onProjectCreated(project)
         }, 500)

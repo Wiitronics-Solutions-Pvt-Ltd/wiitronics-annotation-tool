@@ -81,7 +81,6 @@ interface AnnotationBounds {
   y2: number
 }
 
-// Return the axis-aligned bounds for rectangle, polygon, or freehand annotations.
 const getAnnotationBounds = (
   annotation: Annotation,
 ): AnnotationBounds | null => {
@@ -233,7 +232,6 @@ export default function AnnotationTool({
     ? naturalSizes[activeImage.drive_file_id]
     : undefined
 
-  // Persist Auto Save preference separately for each project.
   useEffect(() => {
     if (!canEdit || isAdminReviewMode) return
     localStorage.setItem(
@@ -242,7 +240,6 @@ export default function AnnotationTool({
     )
   }, [autoSaveEnabled, projectId, canEdit, isAdminReviewMode])
 
-  // Measure canvas inner dimensions accurately.
   useEffect(() => {
     const element = canvasAreaRef.current
     if (!element) return
@@ -281,12 +278,10 @@ export default function AnnotationTool({
     }
   }, [])
 
-  // 48px padding (24px each side) ensures the image has clean breathing room and never touches the edges.
   const padding = 48
   const availableWidth = Math.max(10, canvasBounds.width - padding)
   const availableHeight = Math.max(10, canvasBounds.height - padding)
 
-  // Calculate the scale needed to fit the complete image inside the canvas.
   const fitScale =
     activeSize && activeSize.w > 0 && activeSize.h > 0 && availableWidth > 0 && availableHeight > 0
       ? Math.min(
@@ -303,7 +298,6 @@ export default function AnnotationTool({
     ? Math.max(1, Math.round(activeSize.h * fitScale))
     : 0
 
-  // An image is annotated exactly when it has at least one annotation.
   const counts = useMemo(
     () => ({
       annotated: images.filter(i => i.annotation_count > 0).length,
@@ -312,7 +306,6 @@ export default function AnnotationTool({
     [images],
   )
 
-  // Show only the selected object's YOLO label when selected.
   const visibleAnnotations =
     selected === null
       ? annotations
@@ -345,7 +338,6 @@ export default function AnnotationTool({
   ) => {
     if (!canEdit || !imageUrl || !image) return
 
-    // Cancel any previous image's detection request.
     aiRequestRef.current?.abort()
 
     const controller = new AbortController()
@@ -389,7 +381,6 @@ export default function AnnotationTool({
         throw new Error(data.detail || 'AI detection failed')
       }
 
-      // Ignore results if the user switched images or disabled AI.
       if (
         controller.signal.aborted ||
         activeImageIdRef.current !== image.drive_file_id
@@ -626,7 +617,9 @@ export default function AnnotationTool({
         void fetch(
           `${API}/annotations/${projectId}/custom-model/${encodeURIComponent(previousModel.model_id)}`,
           { method: 'DELETE', credentials: 'include' },
-        ).catch(() => {})
+        ).catch((err) => {
+          console.warn('Could not delete previous custom model:', err)
+        })
       }
 
       const uploaded: UploadedCustomModel = {
@@ -739,8 +732,8 @@ export default function AnnotationTool({
           credentials: 'include',
         },
       )
-    } catch {
-      // Best-effort cleanup on server
+    } catch (err) {
+      console.warn('Could not remove custom model from backend:', err)
     }
   }
 
@@ -755,7 +748,9 @@ export default function AnnotationTool({
             credentials: 'include',
             keepalive: true,
           },
-        ).catch(() => {})
+        ).catch((err) => {
+          console.warn('Could not clean up custom model on unmount:', err)
+        })
       }
     }
   }, [projectId])
@@ -827,7 +822,6 @@ export default function AnnotationTool({
     annotationsLoadedFor,
   ])
 
-  // Load annotation workspace.
   const loadWorkspace = useCallback(async (silent = false) => {
     try {
       if (!silent) {
@@ -886,7 +880,6 @@ export default function AnnotationTool({
     void loadWorkspace(false)
   }, [loadWorkspace])
 
-  // Auto-refresh project image list & counts silently without interrupting drawing.
   useEffect(() => {
     const refreshIfSafe = () => {
       if (dirty || draft.length > 0 || busy) return
@@ -907,7 +900,6 @@ export default function AnnotationTool({
     }
   }, [loadWorkspace, dirty, draft.length, busy])
 
-  // Load image previews from Google Drive.
   useEffect(() => {
     let cancelled = false
 
@@ -972,7 +964,6 @@ export default function AnnotationTool({
     }
   }, [images, imageUrls, projectId, readOnly, adminUserId, projectSource])
 
-  // Load saved annotations for the selected image.
   const loadAnnotations = useCallback(
     async (image: ImageItem) => {
       const requestId = ++annotationLoadRequestRef.current
@@ -1132,7 +1123,6 @@ export default function AnnotationTool({
     setSelected(null)
   }
 
-  // Convert pointer coordinates into normalized image coordinates.
   const getPoint = (
     event: React.PointerEvent<SVGSVGElement>,
   ): Point => {
@@ -2279,7 +2269,7 @@ export default function AnnotationTool({
                             [item.class_index]: nextProjId,
                           }))
                           aiRunKeyRef.current = null
-                          // Remove previous unsaved AI predictions so new mapping applies cleanly.
+                         
                           if (aiEnabled) {
                             setAnnotations(prev => prev.filter(a => a.source !== 'ai'))
                           }

@@ -31,8 +31,8 @@ function getInitialAdminPage(): AdminPageName {
     if (saved === 'projects' || saved === 'create-project' || saved === 'dashboard') {
       return saved
     }
-  } catch {
-    // Ignore storage errors.
+  } catch (err) {
+    console.warn('Could not read saved admin view:', err)
   }
   return 'dashboard'
 }
@@ -57,8 +57,8 @@ export default function AdminPortal() {
   useEffect(() => {
     try {
       sessionStorage.setItem(ADMIN_VIEW_KEY, adminPage)
-    } catch {
-      // Ignore storage errors.
+    } catch (err) {
+      console.warn('Could not save admin view:', err)
     }
   }, [adminPage])
 
@@ -69,8 +69,8 @@ export default function AdminPortal() {
       } else {
         sessionStorage.removeItem(ADMIN_SELECTED_USER_KEY)
       }
-    } catch {
-      // Ignore storage errors.
+    } catch (err) {
+      console.warn('Could not persist selected user:', err)
     }
   }, [selectedUser])
 
@@ -87,8 +87,8 @@ export default function AdminPortal() {
           const result = await response.json()
           if (!cancelled) setAdmin(result.admin)
         }
-      } catch {
-        // API unavailable or no valid admin session.
+      } catch (err) {
+        console.warn('Admin session check failed:', err)
       } finally {
         if (!cancelled) setCheckingSession(false)
       }
@@ -144,8 +144,8 @@ export default function AdminPortal() {
       sessionStorage.removeItem(ADMIN_SELECTED_USER_KEY)
       sessionStorage.removeItem(ADMIN_VIEW_KEY)
       sessionStorage.removeItem(ADMIN_SHARE_PROJECT_KEY)
-    } catch {
-      // Ignore storage errors.
+    } catch (err) {
+      console.warn('Could not clear admin session storage:', err)
     }
     setSelectedUser(null)
     setAdminPage('dashboard')
@@ -162,8 +162,8 @@ export default function AdminPortal() {
     if (page !== 'projects') {
       try {
         sessionStorage.removeItem(ADMIN_SHARE_PROJECT_KEY)
-      } catch {
-        // Ignore storage errors.
+      } catch (err) {
+        console.warn('Could not clear share project selection:', err)
       }
     }
     setAdminPage(page)

@@ -157,14 +157,12 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const [theme, , toggleTheme] = useAppTheme()
   const [activeTab, setActiveTab] = useState<StudioTab>('inspect')
 
-  // ---------------- TAB 1: INSPECTOR ----------------
   const [inspectFile, setInspectFile] = useState<File | null>(null)
   const [inspectLoading, setInspectLoading] = useState(false)
   const [inspectError, setInspectError] = useState<string | null>(null)
   const [inspectResult, setInspectResult] = useState<InspectedModelDetails | null>(null)
   const inspectInputRef = useRef<HTMLInputElement>(null)
 
-  // ---------------- TAB 2: CONVERTER ----------------
   const [convertFile, setConvertFile] = useState<File | null>(null)
   const [convertUseSystem, setConvertUseSystem] = useState(false)
   const [targetFormat, setTargetFormat] = useState<'onnx' | 'pt' | 'pth' | 'safetensors'>('onnx')
@@ -175,7 +173,6 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const [convertSummary, setConvertSummary] = useState<ConversionSummary | null>(null)
   const convertInputRef = useRef<HTMLInputElement>(null)
 
-  // ---------------- TAB 3: SINGLE TEST ----------------
   const [modelFile, setModelFile] = useState<File | null>(null)
   const [useSystemModel, setUseSystemModel] = useState(true)
   const [testScope, setTestScope] = useState<'all' | 'plates_only'>('plates_only')
@@ -194,7 +191,6 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const zipInputRef = useRef<HTMLInputElement>(null)
   const modelInputRef = useRef<HTMLInputElement>(null)
 
-  // ---------------- TAB 4: COMPARISON ----------------
   const [compareIncludeSystem, setCompareIncludeSystem] = useState(true)
   const [compareModels, setCompareModels] = useState<File[]>([])
   const [compareUploadType, setCompareUploadType] = useState<'files' | 'zip' | 'folder'>('files')
@@ -211,7 +207,6 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const compareZipInputRef = useRef<HTMLInputElement>(null)
   const compareFolderInputRef = useRef<HTMLInputElement>(null)
 
-  // ---------------- INSPECTOR HANDLERS ----------------
   const runInspect = async (file: File | null, useSystem: boolean) => {
     setInspectLoading(true)
     setInspectError(null)
@@ -255,7 +250,6 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
     void runInspect(file, false)
   }
 
-  // ---------------- CONVERTER HANDLERS ----------------
   const handleConvertFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -352,7 +346,6 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
     }
   }
 
-  // ---------------- SINGLE TEST HANDLERS ----------------
   const handleModelChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0]
@@ -442,7 +435,6 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
     }
   }
 
-  // ---------------- COMPARISON HANDLERS ----------------
   const handleAddCompareModels = (e: ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files || e.target.files.length === 0) return
     const incoming = Array.from(e.target.files)

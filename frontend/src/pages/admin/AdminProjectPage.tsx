@@ -90,8 +90,8 @@ export default function AdminProjectPage({
       } else {
         sessionStorage.removeItem(ADMIN_SHARE_PROJECT_KEY)
       }
-    } catch {
-      // Ignore storage errors.
+    } catch (err) {
+      console.warn('Could not update share project selection:', err)
     }
   }, [selectedProjectId])
 

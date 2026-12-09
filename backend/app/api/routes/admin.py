@@ -796,8 +796,8 @@ async def admin_create_project_with_dataset(
                             "class_name": c_name,
                             "class_index": c_idx,
                         })
-        except Exception:
-            pass
+        except Exception as parse_err:
+            logger.warning("Could not parse project_classes in move-to-final for project %s: %s", project_id, parse_err)
     if not parsed_classes:
         parsed_classes = [{
             "class_id": 0,
@@ -1285,8 +1285,8 @@ async def admin_replace_dataset(
                 fields="id,name"
             ).execute()
 
-        except Exception:
-            pass
+        except Exception as rollback_err:
+            logger.warning("Could not roll back Drive staging folders for project %s: %s", project_id, rollback_err)
 
         raise HTTPException(
             status_code=500,
@@ -2123,8 +2123,8 @@ async def admin_move_to_final(
                     cname = str(c.get("class_name", "")).strip().lower() or f"class_{cidx}"
                     classes_by_id[cid] = cidx
                     canonical_schema.append({"class_index": cidx, "class_name": cname})
-        except Exception:
-            pass
+        except Exception as parse_err:
+            logger.warning("Could not parse project_classes in move-to-final for project %s: %s", project_id, parse_err)
     if not classes_by_id:
         classes_by_id = {0: 0}
         canonical_schema = [{"class_index": 0, "class_name": class_name.lower()}]
@@ -2231,8 +2231,8 @@ async def admin_move_to_final(
                     key=lambda item: (item["class_index"], item["class_name"]),
                 )
                 return json.dumps(normalized, separators=(",", ":"), sort_keys=True)
-        except Exception:
-            pass
+        except Exception as read_err:
+            logger.warning("Could not read classes.json from Drive folder %s: %s", folder_id, read_err)
         return None
 
     def _write_folder_schema(folder_id: str) -> None:
@@ -2242,8 +2242,8 @@ async def admin_move_to_final(
                 body={"appProperties": {"classSchema": schema_signature}},
                 fields="id",
             ).execute()
-        except Exception:
-            pass
+        except Exception as prop_err:
+            logger.warning("Could not update appProperties on Drive folder %s: %s", folder_id, prop_err)
         if not _find_file_in_folder(service, "classes.json", folder_id):
             upload_bytes(
                 service,
@@ -2436,10 +2436,10 @@ async def admin_move_to_final(
             if Path(f_name).stem not in all_label_stems:
                 try:
                     service.files().delete(fileId=f_item["id"]).execute()
-                except Exception:
-                    pass
-    except Exception:
-        pass
+                except Exception as exc:
+                    logger.warning("Could not remove orphaned image %s from final folder: %s", f_item.get("id"), exc)
+    except Exception as exc:
+        logger.warning("Could not verify final Drive images against labels: %s", exc)
 
     return {
         "message": f"Successfully moved {moved_count} dataset items (images and labels) to final folder.",

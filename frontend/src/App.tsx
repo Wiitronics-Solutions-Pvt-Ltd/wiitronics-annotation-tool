@@ -31,8 +31,8 @@ function getStoredView(): AuthView {
     ) {
       return saved
     }
-  } catch {
-    // Ignore storage access errors.
+  } catch (err) {
+    console.warn('Could not read saved auth view:', err)
   }
   return 'launch'
 }
@@ -40,8 +40,8 @@ function getStoredView(): AuthView {
 function saveStoredView(view: AuthView): void {
   try {
     sessionStorage.setItem(VIEW_STORAGE_KEY, view)
-  } catch {
-    // Ignore storage access errors.
+  } catch (err) {
+    console.warn('Could not save auth view:', err)
   }
 }
 
@@ -151,8 +151,8 @@ export default function App() {
     try {
       sessionStorage.removeItem('wiitronics-ws-page')
       sessionStorage.removeItem('wiitronics-ws-project-id')
-    } catch {
-      // Ignore storage access errors.
+    } catch (err) {
+      console.warn('Could not clear workspace session state:', err)
     }
     setView('launch')
   }

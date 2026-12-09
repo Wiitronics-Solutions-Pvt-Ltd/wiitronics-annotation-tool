@@ -13,9 +13,6 @@ interface ColumnMeta {
   label: string
 }
 
-/**
- * Wraps any data table with Full Screen, Copy Table (TSV), and Filter Column controls.
- */
 export function TableViewWrapper({ title, children, className = '' }: TableViewWrapperProps) {
   const rawId = useId().replace(/:/g, '')
   const wrapperAttr = `tbl-${rawId}`

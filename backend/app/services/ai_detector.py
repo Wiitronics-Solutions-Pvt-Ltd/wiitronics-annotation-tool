@@ -204,8 +204,8 @@ def load_custom_model(file_bytes: bytes, filename: str) -> dict:
         if tmp_path and os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
-            except OSError:
-                pass
+            except OSError as cleanup_err:
+                logger.warning("Could not clean up temporary custom model file %s: %s", tmp_path, cleanup_err)
         raise
 
 

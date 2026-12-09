@@ -158,8 +158,8 @@ def _save_state(state: str, code_verifier: str | None) -> None:
 
     try:
         os.chmod(STATE_FILE, 0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.debug("Could not restrict permissions on OAuth state file: %s", exc)
 
 
 def _read_state() -> dict | None:
@@ -191,8 +191,8 @@ def _save_credentials(credentials: Credentials) -> None:
 
     try:
         os.chmod(token_path, 0o600)
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.debug("Could not restrict permissions on OAuth token file: %s", exc)
 
 
 def _load_credentials() -> Credentials | None:

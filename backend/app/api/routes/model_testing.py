@@ -107,7 +107,7 @@ def run_yolo_on_image(
     allowed_indices: Optional[list[int]],
     is_onnx: bool = False,
 ) -> tuple[List[DetectionItem], str, float]:
-    """Run YOLO detection on an image and return (detections, yolo_txt, inference_ms)."""
+   
     if allowed_indices is not None and len(getattr(model, "names", {}) or {}) > 1 and not allowed_indices:
         return [], "", 0.0
 
@@ -390,8 +390,8 @@ async def run_model_test(
         if temp_model_path and os.path.exists(temp_model_path):
             try:
                 os.remove(temp_model_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.warning("Could not remove temp model file %s: %s", temp_model_path, exc)
 
 
 @router.post("/compare")
@@ -512,8 +512,8 @@ async def compare_models_endpoint(
             if temp_path and os.path.exists(temp_path):
                 try:
                     os.remove(temp_path)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.warning("Could not remove temp comparison model %s: %s", temp_path, exc)
 
     return {
         "success": True,

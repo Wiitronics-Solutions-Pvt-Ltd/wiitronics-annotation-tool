@@ -283,10 +283,6 @@ def _revoke_current_session(
     return {"message": message}
 
 
-# ---------------------------------------------------------
-# Password Reset / Change Password via Email OTP Endpoints
-# ---------------------------------------------------------
-
 @router.post("/forgot-password/send-otp")
 def send_otp_endpoint(data: ForgotPasswordRequest):
     return request_password_reset_otp(str(data.email))

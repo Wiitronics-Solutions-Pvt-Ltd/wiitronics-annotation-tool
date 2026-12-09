@@ -5,9 +5,6 @@ interface WiitronicsLogoProps {
   inverted?: boolean
 }
 
-/**
- * Renders the Wiitronics brand wordmark with WII in brand cyan and TRONICS in theme text color.
- */
 export function WiitronicsLogo({
   size = 'md',
   subtitle,

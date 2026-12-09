@@ -15,7 +15,6 @@ import AppSidebar, {
   type WorkspacePageName,
 } from '../../components/layout/AppSidebar'
 import ProjectsPage from './ProjectsPage'
-import { formatApiErrorMessage } from '../../utils/apiError'
 import { useAppTheme } from '../../utils/theme'
 import AnnotationTool from '../annotation/AnnotationTool'
 import '../../styles/Workspace.css'
@@ -282,8 +281,8 @@ export default function WorkspacePage({
       if (saved === 'home' || saved === 'projects' || saved === 'assets' || saved === 'settings') {
         return saved
       }
-    } catch {
-      // Ignore storage errors.
+    } catch (err) {
+      console.warn('Could not read saved workspace page:', err)
     }
     return 'home'
   })
@@ -299,12 +298,12 @@ export default function WorkspacePage({
         const parsed = Number(saved)
         return Number.isFinite(parsed) && parsed > 0 ? parsed : null
       }
-    } catch {
-      // Ignore storage errors.
+    } catch (err) {
+      console.warn('Could not read saved project ID:', err)
     }
     return null
   })
-  // False shows the project listing. True shows the existing creation form.
+ 
   const [showProjectCreator, setShowProjectCreator] = useState(false)
   const [projectActionError, setProjectActionError] = useState('')
   const [actionProjectId, setActionProjectId] = useState<number | null>(null)
@@ -317,8 +316,8 @@ const [datasetUploadMode] = useState<'replace' | 'add-on'>('replace')
   useEffect(() => {
     try {
       sessionStorage.setItem(pageKey, activePage)
-    } catch {
-      // Ignore storage errors.
+    } catch (err) {
+      console.warn('Could not save workspace page:', err)
     }
   }, [activePage, pageKey])
 
@@ -329,8 +328,8 @@ const [datasetUploadMode] = useState<'replace' | 'add-on'>('replace')
       } else {
         sessionStorage.removeItem(projectKey)
       }
-    } catch {
-      // Ignore storage errors.
+    } catch (err) {
+      console.warn('Could not save selected project ID:', err)
     }
   }, [selectedProjectId, projectKey])
 
@@ -395,8 +394,7 @@ const response = await fetch(endpoint, {
       document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [loadProjects])
-  // Only projects with a successfully uploaded dataset and at least
-  // one uploaded file are displayed in the project listing.
+  
   const projectsWithDatasets = projects.filter((project) => {
     const datasetIsReady =
       project.dataset_status === 'ready' ||
@@ -421,37 +419,6 @@ const response = await fetch(endpoint, {
   )
   function openProject(projectId: number) {
     setSelectedProjectId(projectId)
-  }
-  // @ts-ignore
-  async function deleteProject(project: ApiProject) {
-    if (adminMode || adminManagementMode) return
-    setActionProjectId(project.project_id)
-    setProjectActionError('')
-    try {
-      const response = await fetch(`${API_BASE}/projects/${project.project_id}`, {
-        method: 'DELETE',
-        credentials: 'include',
-      })
-      const result = await response.json().catch(() => ({}))
-      if (!response.ok) {
-        throw new Error(result.detail || 'Could not delete project.')
-      }
-      if (result.drive_cleanup_warning) {
-        setProjectActionError(
-          result.message || 'Project was removed, but Google Drive cleanup needs attention.',
-        )
-      }
-      if (selectedProjectId === project.project_id) {
-        setSelectedProjectId(null)
-      }
-      await loadProjects()
-    } catch (error) {
-      setProjectActionError(
-        formatApiErrorMessage(error, 'Could not delete project.'),
-      )
-    } finally {
-      setActionProjectId(null)
-    }
   }
  async function uploadDataset(
     project: ApiProject,
@@ -487,7 +454,7 @@ const response = await fetch(endpoint, {
               : 'multiple_files',
       )
       files.forEach((file) => {
-        // Folder uploads retain relative subfolder paths for the backend.
+      
         const relativeName =
           uploadType === 'folder' && file.webkitRelativePath
             ? file.webkitRelativePath

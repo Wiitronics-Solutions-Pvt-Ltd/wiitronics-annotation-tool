@@ -25,8 +25,8 @@ export function applyTheme(theme: AppTheme): void {
 export function setAppTheme(theme: AppTheme): void {
   try {
     localStorage.setItem(THEME_STORAGE_KEY, theme)
-  } catch {
-    // Ignore storage quota or private-mode restrictions.
+  } catch (err) {
+    console.warn('Could not persist theme preference:', err)
   }
   applyTheme(theme)
   if (typeof window !== 'undefined') {

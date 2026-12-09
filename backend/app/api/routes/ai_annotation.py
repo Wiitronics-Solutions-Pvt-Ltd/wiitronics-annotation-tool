@@ -16,7 +16,7 @@ router = APIRouter(
 
 
 def require_user_or_admin(request: Request) -> dict:
-    """Allow either an authenticated annotator user or an authenticated admin."""
+
     try:
         return get_authenticated_user(request)
     except HTTPException:

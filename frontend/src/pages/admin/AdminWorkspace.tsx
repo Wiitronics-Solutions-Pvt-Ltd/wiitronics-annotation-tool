@@ -68,8 +68,6 @@ export default function AdminWorkspace({
   const [deleteError, setDeleteError] = useState('')
   const [deletingUserId, setDeletingUserId] = useState<number | null>(null)
   const [confirmDeleteUser, setConfirmDeleteUser] = useState<AdminUser | null>(null)
-
-  // Create User Modal State
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [createUsername, setCreateUsername] = useState('')
   const [createEmail, setCreateEmail] = useState('')
@@ -161,7 +159,6 @@ export default function AdminWorkspace({
     }
   }
 
-  // Handle Admin User Creation
   async function handleCreateUser(e: React.FormEvent) {
     e.preventDefault()
     setCreateError('')

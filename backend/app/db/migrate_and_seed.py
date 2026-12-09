@@ -27,7 +27,7 @@ DEFAULT_USER = {
 
 
 def _quote_mysql_identifier(name: str) -> str:
-    """Validate and backtick-quote a MySQL database identifier."""
+   
     cleaned = name.strip()
     if not cleaned or not re.fullmatch(r"[A-Za-z0-9_$-]+", cleaned):
         raise ValueError(f"Unsafe or invalid MySQL database name: {name!r}")
@@ -35,7 +35,7 @@ def _quote_mysql_identifier(name: str) -> str:
 
 
 def _build_server_url(username: str, password: str) -> URL:
-    """Create a MySQL connection URL without selecting a default database."""
+   
     return URL.create(
         drivername="mysql+pymysql",
         username=username,
@@ -47,7 +47,7 @@ def _build_server_url(username: str, password: str) -> URL:
 
 
 def ensure_database_exists() -> None:
-    """Create the target MySQL database if missing (using DB_USER or optional DB_ADMIN_*)."""
+  
     db_name = os.environ["DB_NAME"].strip()
     quoted_db = _quote_mysql_identifier(db_name)
     db_user = os.environ["DB_USER"].strip()
@@ -110,7 +110,6 @@ def ensure_database_exists() -> None:
 
 
 def _split_sql_statements(sql_text: str) -> list[str]:
-    """Split a migration SQL script into non-empty statements, stripping line comments."""
     cleaned_lines = [
         line for line in sql_text.splitlines() if not line.strip().startswith("--")
     ]
@@ -119,7 +118,6 @@ def _split_sql_statements(sql_text: str) -> list[str]:
 
 
 def run_migrations() -> None:
-    """Apply all unapplied .sql schema files inside backend/app/db/migrations."""
     if not MIGRATIONS_DIR.exists():
         logger.warning("Migrations directory does not exist: %s", MIGRATIONS_DIR)
         return
@@ -232,7 +230,6 @@ def seed_default_accounts() -> None:
 
 
 def run_migrations_and_seed() -> None:
-    """Ensure DB exists, then execute schema migrations and idempotent default seeding."""
     try:
         ensure_database_exists()
         run_migrations()

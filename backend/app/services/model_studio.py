@@ -316,8 +316,8 @@ def inspect_model_bytes(file_bytes: bytes, filename: str) -> dict:
                     "metadata": {"task": str(getattr(yolo, "task", "detect"))},
                     "sample_layers": summary["sample_layers"],
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("YOLO inspection fallback for %s: %s", clean_name, exc)
 
         # Fallback: TorchScript or generic PyTorch (.pt / .pth)
         t_fallback = time.perf_counter()
@@ -351,8 +351,8 @@ def inspect_model_bytes(file_bytes: bytes, filename: str) -> dict:
                 "metadata": {"torchscript": True},
                 "sample_layers": summary["sample_layers"],
             }
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("TorchScript inspection fallback for %s: %s", clean_name, exc)
 
         loaded = torch.load(tmp_path, map_location="cpu", weights_only=False)
         load_time_ms = round((time.perf_counter() - t_fallback) * 1000, 2)
@@ -441,8 +441,8 @@ def inspect_model_bytes(file_bytes: bytes, filename: str) -> dict:
         if tmp_path and os.path.exists(tmp_path):
             try:
                 os.remove(tmp_path)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.warning("Could not remove temp inspected model %s: %s", tmp_path, exc)
 
 
 def _cast_tensor_precision(tensor: torch.Tensor, precision: str) -> torch.Tensor:
@@ -486,14 +486,14 @@ def _extract_weights_and_classes(tmp_path: str, ext: str) -> tuple[dict[str, tor
             yolo = YOLO(tmp_path)
             classes = _parse_classes_metadata(getattr(yolo, "names", None))
             return yolo.model.state_dict(), classes, yolo
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("YOLO extract fallback for %s: %s", tmp_path, exc)
 
     try:
         ts = torch.jit.load(tmp_path, map_location="cpu")
         return ts.state_dict(), [], ts
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("TorchScript extract fallback for %s: %s", tmp_path, exc)
 
     loaded = torch.load(tmp_path, map_location="cpu", weights_only=False)
     if isinstance(loaded, torch.nn.Module):
@@ -709,5 +709,5 @@ def convert_model_bytes(
             if p and os.path.exists(p):
                 try:
                     os.remove(p)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.warning("Could not remove temp converted model file %s: %s", p, exc)

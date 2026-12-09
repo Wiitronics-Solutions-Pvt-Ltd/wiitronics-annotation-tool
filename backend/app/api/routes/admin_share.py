@@ -1,3 +1,4 @@
+import logging
 from pathlib import PurePosixPath
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -7,6 +8,7 @@ from app.db.session import engine
 from app.api.routes.admin import require_admin
 from app.services.drive_storage import get_drive_service, create_project_dataset_folders
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin/projects", tags=["Admin Share Work"])
 
 IMAGE_EXTENSIONS = {
@@ -32,7 +34,7 @@ def check_admin(request: Request):
 
 
 def _drive_files_recursive(service, folder_id: str, relative_dir: str = ""):
-    """Return image files in a Drive folder tree with stable relative-path ordering."""
+    
     found = []
     page_token = None
 
@@ -78,13 +80,7 @@ def _drive_files_recursive(service, folder_id: str, relative_dir: str = ""):
 
 
 def _sync_project_images_from_drive(project_id: int) -> int:
-    """
-    Synchronize all images from the project's Google Drive images folder
-    into admin_project_image_table.
-
-    Existing image records and assignments are preserved.
-    Only newly discovered Drive images are inserted.
-    """
+    
     with engine.connect() as conn:
         project = conn.execute(text("""
             SELECT admin_project_id, storage_path
@@ -255,8 +251,8 @@ def get_share_work(project_id: int, request: Request):
     check_admin(request)
     try:
         _sync_project_images_from_drive(project_id)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Drive sync skipped while loading share-work for project %s: %s", project_id, exc)
 
     with engine.connect() as conn:
         project = conn.execute(text("""

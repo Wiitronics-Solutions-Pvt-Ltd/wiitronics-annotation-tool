@@ -219,8 +219,8 @@ def get_assigned_annotation_workspace(
                     for i, c in enumerate(raw_classes)
                     if c.get("class_name")
                 ]
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Could not parse project_classes for assigned project %s: %s", project_id, exc)
 
     if not classes:
         class_name = (project["class_type"] or "").strip() or "plates"
@@ -524,7 +524,6 @@ def save_assigned_image_annotations(
         with Image.open(BytesIO(image_bytes)) as source_image:
             image_width, image_height = source_image.size
 
-        # Build classes_by_id mapping for YOLO labels
         classes_by_id = {}
         if assigned.get("project_classes"):
             try:
@@ -533,8 +532,8 @@ def save_assigned_image_annotations(
                     cid = int(c.get("class_id", c.get("class_index", i)))
                     cidx = int(c.get("class_index", i))
                     classes_by_id[cid] = cidx
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Could not parse project_classes for project %s: %s", project_id, exc)
         if not classes_by_id:
             classes_by_id = {0: 0}
 
@@ -652,8 +651,8 @@ def export_annotation_dataset(
                         cid = int(c.get("class_id", c.get("class_index", i)))
                         cidx = int(c.get("class_index", i))
                         classes_by_id[cid] = cidx
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Could not parse project_classes during export for project %s: %s", project_id, exc)
 
         rows = connection.execute(
             text("""
@@ -901,8 +900,8 @@ def admin_get_annotation_workspace(
                     for i, c in enumerate(raw_classes)
                     if c.get("class_name")
                 ]
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Could not parse project_classes for admin workspace project %s: %s", project_id, exc)
 
     if not classes:
         class_name = (
@@ -1178,7 +1177,6 @@ def admin_save_image_annotations(
         with Image.open(BytesIO(image_bytes)) as source_image:
             image_width, image_height = source_image.size
 
-        # Build classes_by_id mapping for YOLO labels
         classes_by_id = {}
         if assigned.get("project_classes"):
             try:
@@ -1187,8 +1185,8 @@ def admin_save_image_annotations(
                     cid = int(c.get("class_id", c.get("class_index", i)))
                     cidx = int(c.get("class_index", i))
                     classes_by_id[cid] = cidx
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Could not parse project_classes in admin save for project %s: %s", project_id, exc)
         if not classes_by_id:
             classes_by_id = {0: 0}
 
@@ -1238,8 +1236,8 @@ def admin_save_image_annotations(
                    
                     try:
                         save_yolo_label(folders["labels_folder_id"], assigned["filename"], "")
-                    except Exception:
-                        pass
+                    except Exception as clear_err:
+                        logger.warning("Could not clear label file for %s: %s", assigned["filename"], clear_err)
 
             label_result = {"filename": label_filename, "deleted": deleted_count, "saved": False}
         return {
