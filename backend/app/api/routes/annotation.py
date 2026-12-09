@@ -17,12 +17,10 @@ from app.api.routes.admin_auth import require_admin
 from fastapi import Request
 from app.db.session import engine
 from app.services.drive_storage import (
-    get_dataset_project_root,
     get_drive_service,
 )
 from app.services.annotation_storage import (
     get_project_annotation_folders,
-    list_project_images,
     get_project_image,
     save_yolo_label,
 )
@@ -68,168 +66,6 @@ class DatasetExportRequest(BaseModel):
         if self.train_percent + self.val_percent + self.test_percent != 100:
             raise ValueError("Train, validation and test percentages must total 100.")
         return self
-
-
-def get_owned_project(project_id: int, user_id: int) -> dict:
-    with engine.connect() as connection:
-        row = connection.execute(
-            text("""
-                SELECT
-                    project_id,
-                    username,
-                    project_name,
-                    project_type,
-                    class_type,
-                    dataset_storage_path,
-                    dataset_status
-                FROM PROJECT_TABLE
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        ).mappings().first()
-
-    if not row:
-        raise HTTPException(status_code=404, detail="Project not found.")
-
-    project = dict(row)
-
-    storage_path = project.get("dataset_storage_path") or ""
-
-    if not storage_path.startswith(STORAGE_PREFIX):
-        raise HTTPException(
-            status_code=409,
-            detail="This project does not have a valid Google Drive dataset folder.",
-        )
-
-    folder_id = storage_path[len(STORAGE_PREFIX):].strip()
-
-    if not folder_id:
-        raise HTTPException(
-            status_code=409,
-            detail="The project's Google Drive folder ID is missing.",
-        )
-
-    project["dataset_folder_id"] = folder_id
-    return project
-
-
-def get_workspace_folders(project: dict) -> dict:
-    service = get_drive_service()
-
-    project_root_id = get_dataset_project_root(
-        service,
-        project["dataset_folder_id"],
-    )
-
-    folders = get_project_annotation_folders(project_root_id)
-
-    return {
-        "project_root_id": project_root_id,
-        **folders,
-    }
-
-
-def migrate_legacy_images(
-    project_folder_id: str,
-    images_folder_id: str,
-) -> None:
-    """
-    Move image files directly inside the old project folder
-    into its new images folder.
-
-    Existing labels and other folders are not moved.
-    """
-    service = get_drive_service()
-    page_token = None
-
-    while True:
-        result = service.files().list(
-            q=(
-                f"'{project_folder_id}' in parents "
-                "and trashed = false"
-            ),
-            spaces="drive",
-            pageSize=500,
-            pageToken=page_token,
-            fields="nextPageToken,files(id,name,mimeType)",
-        ).execute()
-
-        for item in result.get("files", []):
-            if not item.get("mimeType", "").startswith("image/"):
-                continue
-
-            service.files().update(
-                fileId=item["id"],
-                addParents=images_folder_id,
-                removeParents=project_folder_id,
-                fields="id,parents",
-            ).execute()
-
-        page_token = result.get("nextPageToken")
-        if not page_token:
-            break
-
-
-def ensure_annotation_session(project_id: int, user_id: int) -> None:
-    with engine.begin() as connection:
-        connection.execute(
-            text("""
-                INSERT IGNORE INTO ANNOTATION_SESSION_TABLE
-                    (project_id, user_id)
-                VALUES (:project_id, :user_id)
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        )
-
-
-def ensure_default_class(
-    project_id: int,
-    user_id: int,
-    class_type: str,
-) -> None:
-    with engine.begin() as connection:
-        count = connection.execute(
-            text("""
-                SELECT COUNT(*)
-                FROM PROJECT_ANNOTATION_CLASSES
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        ).scalar_one()
-
-        if count:
-            return
-
-        default_name = {
-            "plates": "Plate",
-            "characters": "Character",
-            "gloves": "Glove",
-            "helmet": "Helmet",
-        }.get((class_type or "").lower(), "Object")
-
-        connection.execute(
-            text("""
-                INSERT INTO PROJECT_ANNOTATION_CLASSES
-                    (project_id, user_id, class_name, class_index)
-                VALUES (:project_id, :user_id, :class_name, 0)
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-                "class_name": default_name,
-            },
-        )
 
 
 def build_yolo_label(
@@ -777,487 +613,70 @@ def save_assigned_image_annotations(
 
 
 
-@router.get("/{project_id}/workspace")
-def get_annotation_workspace(
-    project_id: int,
-    current_user: dict = Depends(get_authenticated_user),
-):
-    user_id = int(current_user["user_id"])
-    project = get_owned_project(project_id, user_id)
-
-    folders = get_workspace_folders(project)
-
-    migrate_legacy_images(
-        folders["project_root_id"],
-        folders["images_folder_id"],
-    )
-
-    images = list_project_images(folders["images_folder_id"])
-
-    ensure_annotation_session(project_id, user_id)
-    ensure_default_class(
-        project_id,
-        user_id,
-        project.get("class_type") or "",
-    )
-
-    with engine.begin() as connection:
-        for image in images:
-            connection.execute(
-                text("""
-                    INSERT IGNORE INTO ANNOTATION_IMAGE_TABLE (
-                        project_id,
-                        user_id,
-                        drive_file_id,
-                        filename,
-                        status,
-                        annotation_count
-                    )
-                    VALUES (
-                        :project_id,
-                        :user_id,
-                        :drive_file_id,
-                        :filename,
-                        'unannotated',
-                        0
-                    )
-                """),
-                {
-                    "project_id": project_id,
-                    "user_id": user_id,
-                    "drive_file_id": image["drive_file_id"],
-                    "filename": image["filename"],
-                },
-            )
-
-        image_rows = connection.execute(
-            text("""
-                SELECT
-                    annotation_image_id,
-                    drive_file_id,
-                    filename,
-                    status,
-                    annotation_count
-                FROM ANNOTATION_IMAGE_TABLE
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-                ORDER BY filename
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        ).mappings().all()
-
-        class_rows = connection.execute(
-            text("""
-                SELECT class_id, class_name, class_index
-                FROM PROJECT_ANNOTATION_CLASSES
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-                ORDER BY class_index
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        ).mappings().all()
-
-        session = connection.execute(
-            text("""
-                SELECT started_at, completed_at
-                FROM ANNOTATION_SESSION_TABLE
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        ).mappings().first()
-
-    return {
-        "project_id": project_id,
-        "project_name": project["project_name"],
-        "project_type": project["project_type"],
-        "images": [dict(row) for row in image_rows],
-        "classes": [dict(row) for row in class_rows],
-        "started_at": session["started_at"].isoformat() if session and session["started_at"] else None,
-        "completed_at": session["completed_at"].isoformat() if session and session["completed_at"] else None,
-        "total_images": len(image_rows),
-        "counts": {
-            "annotated": sum(row["status"] == "annotated" for row in image_rows),
-            "unannotated": sum(row["status"] == "unannotated" for row in image_rows),
-            "review": sum(row["status"] == "review" for row in image_rows),
-        },
-    }
-
-
-@router.get("/{project_id}/images/{drive_file_id}")
-def get_annotation_image(
-    project_id: int,
-    drive_file_id: str,
-    current_user: dict = Depends(get_authenticated_user),
-):
-    user_id = int(current_user["user_id"])
-    get_owned_project(project_id, user_id)
-
-    with engine.connect() as connection:
-        image = connection.execute(
-            text("""
-                SELECT filename
-                FROM ANNOTATION_IMAGE_TABLE
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-                  AND drive_file_id = :drive_file_id
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-                "drive_file_id": drive_file_id,
-            },
-        ).mappings().first()
-
-    if not image:
-        raise HTTPException(status_code=404, detail="Image not found.")
-
-    try:
-        content, mime_type = get_project_image(drive_file_id)
-        return Response(
-            content=content,
-            media_type=mime_type,
-            headers={"Cache-Control": "private, no-store"},
-        )
-    except Exception as exc:
-        logger.exception("Could not retrieve annotation image.")
-        raise HTTPException(
-            status_code=502,
-            detail="Could not retrieve this image from Google Drive.",
-        ) from exc
-
-
-@router.get("/{project_id}/images/{drive_file_id}/annotations")
-def get_image_annotations(
-    project_id: int,
-    drive_file_id: str,
-    current_user: dict = Depends(get_authenticated_user),
-):
-    user_id = int(current_user["user_id"])
-    get_owned_project(project_id, user_id)
-
-    with engine.connect() as connection:
-        image = connection.execute(
-            text("""
-                SELECT annotation_image_id
-                FROM ANNOTATION_IMAGE_TABLE
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-                  AND drive_file_id = :drive_file_id
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-                "drive_file_id": drive_file_id,
-            },
-        ).mappings().first()
-
-        if not image:
-            raise HTTPException(status_code=404, detail="Image not found.")
-
-        rows = connection.execute(
-            text("""
-                SELECT
-                    annotation_id,
-                    class_id,
-                    shape_type,
-                    coordinates
-                FROM IMAGE_ANNOTATION_TABLE
-                WHERE annotation_image_id = :image_id
-                  AND project_id = :project_id
-                  AND user_id = :user_id
-                ORDER BY annotation_id
-            """),
-            {
-                "image_id": image["annotation_image_id"],
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        ).mappings().all()
-
-    return {
-        "annotations": [
-            {
-                **dict(row),
-                "coordinates": (
-                    json.loads(row["coordinates"])
-                    if isinstance(row["coordinates"], str)
-                    else row["coordinates"]
-                ),
-            }
-            for row in rows
-        ]
-    }
-
-
-@router.put("/{project_id}/images/{drive_file_id}/annotations")
-def save_image_annotations(
-    project_id: int,
-    drive_file_id: str,
-    payload: SaveAnnotationsRequest,
-    current_user: dict = Depends(get_authenticated_user),
-):
-    user_id = int(current_user["user_id"])
-    project = get_owned_project(project_id, user_id)
-
-    folders = get_workspace_folders(project)
-
-    with engine.connect() as connection:
-        image = connection.execute(
-            text("""
-                SELECT annotation_image_id, filename
-                FROM ANNOTATION_IMAGE_TABLE
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-                  AND drive_file_id = :drive_file_id
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-                "drive_file_id": drive_file_id,
-            },
-        ).mappings().first()
-
-        classes = connection.execute(
-            text("""
-                SELECT class_id, class_index
-                FROM PROJECT_ANNOTATION_CLASSES
-                WHERE project_id = :project_id
-                  AND user_id = :user_id
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        ).mappings().all()
-
-    if not image:
-        raise HTTPException(status_code=404, detail="Image not found.")
-
-    classes_by_id = {
-        int(row["class_id"]): int(row["class_index"])
-        for row in classes
-    }
-
-    normalized_annotations = [
-        {
-            "class_id": annotation.class_id,
-            "shape_type": annotation.shape_type,
-            "coordinates": [
-                point.model_dump()
-                for point in annotation.coordinates
-            ],
-        }
-        for annotation in payload.annotations
-    ]
-
-    for annotation in normalized_annotations:
-        if annotation["class_id"] not in classes_by_id:
-            raise HTTPException(
-                status_code=400,
-                detail="An annotation uses an unknown class.",
-            )
-
-        if annotation["shape_type"] not in VALID_SHAPES:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid annotation shape.",
-            )
-
-    try:
-        content, _ = get_project_image(drive_file_id)
-
-        from PIL import Image
-        from io import BytesIO
-
-        with Image.open(BytesIO(content)) as source_image:
-            image_width, image_height = source_image.size
-
-        label_text = build_yolo_label(
-            normalized_annotations,
-            image_width,
-            image_height,
-            classes_by_id,
-        )
-
-        status = "review" if payload.status == "review" and normalized_annotations else (
-            "annotated" if normalized_annotations else "unannotated"
-        )
-
-        with engine.begin() as connection:
-            connection.execute(
-                text("""
-                    DELETE FROM IMAGE_ANNOTATION_TABLE
-                    WHERE annotation_image_id = :image_id
-                      AND project_id = :project_id
-                      AND user_id = :user_id
-                """),
-                {
-                    "image_id": image["annotation_image_id"],
-                    "project_id": project_id,
-                    "user_id": user_id,
-                },
-            )
-
-            for annotation in normalized_annotations:
-                connection.execute(
-                    text("""
-                        INSERT INTO IMAGE_ANNOTATION_TABLE (
-                            annotation_image_id,
-                            project_id,
-                            user_id,
-                            class_id,
-                            shape_type,
-                            coordinates
-                        )
-                        VALUES (
-                            :image_id,
-                            :project_id,
-                            :user_id,
-                            :class_id,
-                            :shape_type,
-                            :coordinates
-                        )
-                    """),
-                    {
-                        "image_id": image["annotation_image_id"],
-                        "project_id": project_id,
-                        "user_id": user_id,
-                        "class_id": annotation["class_id"],
-                        "shape_type": annotation["shape_type"],
-                        "coordinates": json.dumps(annotation["coordinates"]),
-                    },
-                )
-
-            connection.execute(
-                text("""
-                    UPDATE ANNOTATION_IMAGE_TABLE
-                    SET status = :status,
-                        annotation_count = :annotation_count
-                    WHERE annotation_image_id = :image_id
-                      AND project_id = :project_id
-                      AND user_id = :user_id
-                """),
-                {
-                    "status": status,
-                    "annotation_count": len(normalized_annotations),
-                    "image_id": image["annotation_image_id"],
-                    "project_id": project_id,
-                    "user_id": user_id,
-                },
-            )
-
-        if normalized_annotations:
-            label_result = save_yolo_label(
-                folders["labels_folder_id"],
-                image["filename"],
-                label_text,
-            )
-        else:
-            service = get_drive_service()
-            label_filename = f"{Path(image['filename']).stem}.txt"
-            existing = service.files().list(
-                q=(
-                    f"name = '{label_filename.replace(chr(39), chr(92) + chr(39))}' "
-                    f"and '{folders['labels_folder_id']}' in parents and trashed = false"
-                ),
-                spaces="drive",
-                pageSize=100,
-                fields="files(id,name)",
-            ).execute().get("files", [])
-            for label_file in existing:
-                service.files().delete(fileId=label_file["id"]).execute()
-            label_result = {"filename": label_filename, "deleted": len(existing), "saved": False}
-
-        return {
-            "message": "Annotations saved.",
-            "filename": image["filename"],
-            "annotation_count": len(normalized_annotations),
-            "status": status,
-            "label": label_result,
-        }
-
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Could not save annotations for project %s", project_id)
-        raise HTTPException(
-            status_code=500,
-            detail="Could not save annotations. Check the backend logs.",
-        ) from exc
-
-
 @router.post("/{project_id}/export")
 def export_annotation_dataset(
     project_id: int,
     payload: DatasetExportRequest,
     current_user: dict = Depends(get_authenticated_user),
 ):
-    """Build a ZIP from persisted annotations; only annotated images are exported."""
+    """Build a ZIP from persisted annotations on assigned images; only annotated images are exported."""
     user_id = int(current_user["user_id"])
-    project = get_owned_project(project_id, user_id)
-
-   
-    if payload.review_decision == "mark_unannotated":
-        with engine.begin() as connection:
-            connection.execute(
-                text("""
-                    UPDATE ANNOTATION_IMAGE_TABLE
-                    SET status = 'unannotated'
-                    WHERE project_id = :project_id
-                      AND user_id = :user_id
-                      AND status = 'review'
-                """),
-                {"project_id": project_id, "user_id": user_id},
-            )
-    else:
-        with engine.begin() as connection:
-            connection.execute(
-                text("""
-                    UPDATE ANNOTATION_IMAGE_TABLE
-                    SET status = 'annotated'
-                    WHERE project_id = :project_id
-                      AND user_id = :user_id
-                      AND status = 'review'
-                      AND annotation_count > 0
-                """),
-                {"project_id": project_id, "user_id": user_id},
-            )
 
     with engine.connect() as connection:
+        project = connection.execute(
+            text("""
+                SELECT ap.admin_project_id, ap.project_classes
+                FROM admin_project_table ap
+                WHERE ap.admin_project_id = :project_id
+                  AND EXISTS (
+                      SELECT 1
+                      FROM admin_annotation_image_table aa
+                      WHERE aa.admin_project_id = ap.admin_project_id
+                        AND aa.user_id = :user_id
+                  )
+            """),
+            {"project_id": project_id, "user_id": user_id},
+        ).mappings().first()
+
+        if not project:
+            raise HTTPException(status_code=404, detail="Assigned project not found.")
+
+        classes_by_id: dict[int, int] = {}
+        if project.get("project_classes"):
+            try:
+                raw_classes = project["project_classes"]
+                if isinstance(raw_classes, str):
+                    raw_classes = json.loads(raw_classes)
+                if isinstance(raw_classes, list):
+                    for i, c in enumerate(raw_classes):
+                        cid = int(c.get("class_id", c.get("class_index", i)))
+                        cidx = int(c.get("class_index", i))
+                        classes_by_id[cid] = cidx
+            except Exception:
+                pass
+
         rows = connection.execute(
             text("""
                 SELECT
-                    ai.annotation_image_id,
-                    ai.drive_file_id,
-                    ai.filename,
+                    aa.admin_annotation_image_id AS annotation_image_id,
+                    api.drive_file_id,
+                    api.filename,
                     ia.class_id,
                     ia.shape_type,
-                    ia.coordinates,
-                    pac.class_index
-                FROM ANNOTATION_IMAGE_TABLE ai
-                LEFT JOIN IMAGE_ANNOTATION_TABLE ia
-                  ON ia.annotation_image_id = ai.annotation_image_id
-                 AND ia.project_id = ai.project_id
-                 AND ia.user_id = ai.user_id
-                LEFT JOIN PROJECT_ANNOTATION_CLASSES pac
-                  ON pac.class_id = ia.class_id
-                 AND pac.project_id = ai.project_id
-                 AND pac.user_id = ai.user_id
-                WHERE ai.project_id = :project_id
-                  AND ai.user_id = :user_id
-                  AND ai.status = 'annotated'
-                  AND ai.annotation_count > 0
-                ORDER BY ai.filename, ia.annotation_id
+                    ia.coordinates
+                FROM admin_annotation_image_table aa
+                INNER JOIN admin_project_image_table api
+                    ON api.image_id = aa.image_id
+                   AND api.admin_project_id = aa.admin_project_id
+                LEFT JOIN admin_image_annotation_table ia
+                    ON ia.admin_annotation_image_id = aa.admin_annotation_image_id
+                   AND ia.admin_project_id = aa.admin_project_id
+                   AND ia.user_id = aa.user_id
+                WHERE aa.admin_project_id = :project_id
+                  AND aa.user_id = :user_id
+                  AND aa.status = 'completed'
+                  AND aa.annotation_count > 0
+                ORDER BY api.sequence_no, ia.admin_annotation_id
             """),
             {"project_id": project_id, "user_id": user_id},
         ).mappings().all()
@@ -1275,11 +694,12 @@ def export_annotation_dataset(
             coords = row["coordinates"]
             if isinstance(coords, str):
                 coords = json.loads(coords)
+            cid = int(row["class_id"])
             grouped[image_id]["annotations"].append({
-                "class_id": int(row["class_id"]),
+                "class_id": cid,
                 "shape_type": row["shape_type"],
                 "coordinates": coords,
-                "class_index": int(row["class_index"]),
+                "class_index": classes_by_id.get(cid, cid),
             })
 
     if not grouped:
@@ -1352,29 +772,6 @@ def export_annotation_dataset(
             status_code=500,
             detail="Could not build the dataset ZIP. Check the backend logs.",
         ) from exc
-
-
-def _admin_owned_project(project_id: int, user_id: int) -> dict:
-    with engine.connect() as connection:
-        row = connection.execute(
-            text("""
-                SELECT project_id, user_id, username, project_name, project_type,
-                       class_type, dataset_storage_path, dataset_status
-                FROM PROJECT_TABLE
-                WHERE project_id = :project_id AND user_id = :user_id
-            """),
-            {"project_id": project_id, "user_id": user_id},
-        ).mappings().first()
-    if not row:
-        raise HTTPException(status_code=404, detail="Project not found for this user.")
-    project = dict(row)
-    storage_path = project.get("dataset_storage_path") or ""
-    if not storage_path.startswith(STORAGE_PREFIX) or not storage_path[len(STORAGE_PREFIX):].strip():
-        raise HTTPException(status_code=409, detail="Project does not have a valid Google Drive folder.")
-    project["dataset_folder_id"] = storage_path[len(STORAGE_PREFIX):].strip()
-    return project
-
-
 
 
 @router.get(

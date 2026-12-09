@@ -157,35 +157,6 @@ def prepare_uploaded_files(
     return prepared
 
 
-def mark_dataset_failed(project_id: int, user_id: int) -> None:
-    """Best-effort failure status update without hiding the original error."""
-    try:
-        with engine.begin() as connection:
-            connection.execute(
-                text("""
-                    UPDATE DATASET_TABLE
-                    SET status = 'failed'
-                    WHERE project_id = :project_id
-                      AND user_id = :user_id
-                """),
-                {"project_id": project_id, "user_id": user_id},
-            )
-            connection.execute(
-                text("""
-                    UPDATE PROJECT_TABLE
-                    SET dataset_status = 'failed',
-                        status = 'created'
-                    WHERE project_id = :project_id
-                      AND user_id = :user_id
-                """),
-                {"project_id": project_id, "user_id": user_id},
-            )
-    except Exception:
-        logger.exception("Could not mark project %s upload as failed", project_id)
-
-
-
-
 def _get_user_asset_records(user_id: int) -> list[dict]:
     """Return only admin-assigned images belonging to this user."""
 
@@ -299,64 +270,6 @@ def list_asset_library(
             status_code=500,
             detail="Could not load assigned images.",
         ) from exc
-
-
-@router.get("/{project_id}")
-def get_project(
-    project_id: int,
-    current_user: dict = Depends(get_authenticated_user),
-):
-    user_id = int(current_user["user_id"])
-
-    with engine.connect() as connection:
-        row = connection.execute(
-            text("""
-                SELECT
-                    p.project_id,
-                    p.project_code,
-                    p.username,
-                    p.project_name,
-                    p.project_type,
-                    p.class_type,
-                    p.created_at,
-                    p.status,
-                    p.dataset_upload_type,
-                    p.dataset_storage_path,
-                    p.dataset_original_filename,
-                    p.dataset_file_count,
-                    p.dataset_storage_bytes,
-                    p.dataset_status,
-                    d.dataset_id,
-                    d.dataset_code,
-                    d.dataset_name,
-                    d.storage_path,
-                    d.file_count,
-                    d.storage_bytes,
-                    d.status AS dataset_table_status
-                FROM PROJECT_TABLE p
-                LEFT JOIN DATASET_TABLE d
-                    ON d.project_id = p.project_id
-                WHERE p.project_id = :project_id
-                  AND p.user_id = :user_id
-            """),
-            {
-                "project_id": project_id,
-                "user_id": user_id,
-            },
-        ).mappings().first()
-
-    if not row:
-        raise HTTPException(
-            status_code=404,
-            detail="Project not found.",
-        )
-
-    result = dict(row)
-
-    if result.get("created_at"):
-        result["created_at"] = result["created_at"].isoformat()
-
-    return result
 
 
 @admin_router.get("/assigned-projects")

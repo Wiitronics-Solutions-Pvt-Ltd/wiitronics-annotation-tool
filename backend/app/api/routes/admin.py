@@ -659,33 +659,6 @@ def prepare_uploaded_files(
     return prepared
 
 
-def mark_dataset_failed(project_id: int, user_id: int) -> None:
-    """Best-effort failure status update without hiding the original error."""
-    try:
-        with engine.begin() as connection:
-            connection.execute(
-                text("""
-                    UPDATE DATASET_TABLE
-                    SET status = 'failed'
-                    WHERE project_id = :project_id
-                      AND user_id = :user_id
-                """),
-                {"project_id": project_id, "user_id": user_id},
-            )
-            connection.execute(
-                text("""
-                    UPDATE PROJECT_TABLE
-                    SET dataset_status = 'failed',
-                        status = 'created'
-                    WHERE project_id = :project_id
-                      AND user_id = :user_id
-                """),
-                {"project_id": project_id, "user_id": user_id},
-            )
-    except Exception:
-        logger.exception("Could not mark project %s upload as failed", project_id)
-
-
 def sync_admin_project_images(
     connection,
     project_id: int,
@@ -701,11 +674,6 @@ def sync_admin_project_images(
        
         connection.execute(text("""
             DELETE FROM admin_project_assignment_table
-            WHERE admin_project_id = :project_id
-        """), {"project_id": project_id})
-
-        connection.execute(text("""
-            DELETE FROM admin_annotation_session_table
             WHERE admin_project_id = :project_id
         """), {"project_id": project_id})
 
@@ -1209,14 +1177,6 @@ async def admin_replace_dataset(
 
             connection.execute(
                 text("""
-                    DELETE FROM admin_annotation_session_table
-                    WHERE admin_project_id = :project_id
-                """),
-                {"project_id": project_id}
-            )
-
-            connection.execute(
-                text("""
                     DELETE FROM admin_annotation_image_table
                     WHERE admin_project_id = :project_id
                 """),
@@ -1646,14 +1606,6 @@ def admin_delete_project(project_id: int, request: Request):
             connection.execute(
                 text("""
                     DELETE FROM admin_image_annotation_table
-                    WHERE admin_project_id = :id
-                """),
-                {"id": project_id}
-            )
-
-            connection.execute(
-                text("""
-                    DELETE FROM admin_annotation_session_table
                     WHERE admin_project_id = :id
                 """),
                 {"id": project_id}
@@ -2157,21 +2109,31 @@ async def admin_move_to_final(
         raise HTTPException(status_code=404, detail="Admin project not found.")
 
     class_name = safe_name((project["class_type"] or "plates").strip().lower()) or "plates"
-    project_name = safe_name(project["project_name"])
 
-    # Build classes_by_id mapping from project_classes
+    # Build classes_by_id mapping and canonical class schema from project_classes
     classes_by_id = {}
+    canonical_schema: list[dict] = []
     if project.get("project_classes"):
         try:
             p_classes = json.loads(project["project_classes"]) if isinstance(project["project_classes"], str) else project["project_classes"]
-            for i, c in enumerate(p_classes):
-                cid = int(c.get("class_id", c.get("class_index", i)))
-                cidx = int(c.get("class_index", i))
-                classes_by_id[cid] = cidx
+            if isinstance(p_classes, list):
+                for i, c in enumerate(p_classes):
+                    cid = int(c.get("class_id", c.get("class_index", i)))
+                    cidx = int(c.get("class_index", i))
+                    cname = str(c.get("class_name", "")).strip().lower() or f"class_{cidx}"
+                    classes_by_id[cid] = cidx
+                    canonical_schema.append({"class_index": cidx, "class_name": cname})
         except Exception:
             pass
     if not classes_by_id:
         classes_by_id = {0: 0}
+        canonical_schema = [{"class_index": 0, "class_name": class_name.lower()}]
+
+    canonical_schema = sorted(
+        canonical_schema,
+        key=lambda item: (item["class_index"], item["class_name"]),
+    )
+    schema_signature = json.dumps(canonical_schema, separators=(",", ":"), sort_keys=True)
 
     # 1. Fetch images and saved annotations
     query = """
@@ -2206,18 +2168,21 @@ async def admin_move_to_final(
             detail="No saved annotations found for this project to move to final.",
         )
 
-    # Group annotations by image
+    # Group valid annotations (must have coordinates) by image
     image_map = defaultdict(lambda: {"filename": "", "drive_file_id": "", "annotations": []})
     for row in rows:
-        img_id = row["image_id"]
-        image_map[img_id]["filename"] = row["filename"]
-        image_map[img_id]["drive_file_id"] = row["drive_file_id"]
         coords = row["coordinates"]
         if isinstance(coords, str):
             try:
                 coords = json.loads(coords)
             except Exception:
                 coords = []
+        if not isinstance(coords, list) or len(coords) < 2:
+            continue
+
+        img_id = row["image_id"]
+        image_map[img_id]["filename"] = row["filename"]
+        image_map[img_id]["drive_file_id"] = row["drive_file_id"]
         c_id = int(row["class_id"]) if row.get("class_id") is not None else 0
         if c_id not in classes_by_id:
             classes_by_id[c_id] = c_id
@@ -2227,41 +2192,156 @@ async def admin_move_to_final(
             "coordinates": coords,
         })
 
+    if not image_map:
+        raise HTTPException(
+            status_code=400,
+            detail="No saved annotations with coordinates found for this project to move to final.",
+        )
+
     # 2. Authenticate Google Drive
     service = get_drive_service()
 
-    # Find or create target class folder (e.g. plates or characters) under ROOT_FOLDER_ID
-    class_folder_id = find_or_create_folder(
+    # Shared final class folder under admin/:
+    # Merges into admin/{class_name} (or {class_name}_1, _2, ...) only when class schema matches.
+    admin_folder_id = find_or_create_folder(
         service,
-        class_name,
+        "admin",
         ROOT_FOLDER_ID,
     )
 
-    # Project folder: {project_id}_{project_name}
-    project_folder_name = f"{project_id}_{project_name}"
-    final_project_folder_id = find_or_create_folder(
-        service,
-        project_folder_name,
-        class_folder_id,
-    )
+    def _read_folder_schema(folder_id: str, app_props: dict | None) -> str | None:
+        if isinstance(app_props, dict) and app_props.get("classSchema"):
+            return str(app_props["classSchema"])
+        classes_file_id = _find_file_in_folder(service, "classes.json", folder_id)
+        if not classes_file_id:
+            return None
+        try:
+            raw = service.files().get_media(fileId=classes_file_id).execute()
+            parsed = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else str(raw))
+            if isinstance(parsed, list):
+                normalized = sorted(
+                    [
+                        {
+                            "class_index": int(item["class_index"]),
+                            "class_name": str(item["class_name"]).strip().lower(),
+                        }
+                        for item in parsed
+                        if "class_index" in item and "class_name" in item
+                    ],
+                    key=lambda item: (item["class_index"], item["class_name"]),
+                )
+                return json.dumps(normalized, separators=(",", ":"), sort_keys=True)
+        except Exception:
+            pass
+        return None
 
-    # Ensure labels and images folders exist
+    def _write_folder_schema(folder_id: str) -> None:
+        try:
+            service.files().update(
+                fileId=folder_id,
+                body={"appProperties": {"classSchema": schema_signature}},
+                fields="id",
+            ).execute()
+        except Exception:
+            pass
+        if not _find_file_in_folder(service, "classes.json", folder_id):
+            upload_bytes(
+                service,
+                "classes.json",
+                json.dumps(canonical_schema, indent=2).encode("utf-8"),
+                folder_id,
+                "application/json",
+            )
+
+    def _folder_has_other_content(folder_id: str) -> bool:
+        children = service.files().list(
+            q=f"'{folder_id}' in parents and trashed = false",
+            spaces="drive",
+            pageSize=10,
+            fields="files(id,name)",
+        ).execute().get("files", [])
+        return len(children) > 0
+
+    existing_folders: list[dict] = []
+    page_token = None
+    while True:
+        res = service.files().list(
+            q=(
+                f"'{admin_folder_id}' in parents "
+                "and mimeType = 'application/vnd.google-apps.folder' "
+                "and trashed = false"
+            ),
+            spaces="drive",
+            pageSize=1000,
+            pageToken=page_token,
+            fields="nextPageToken,files(id,name,appProperties)",
+        ).execute()
+        existing_folders.extend(res.get("files", []))
+        page_token = res.get("nextPageToken")
+        if not page_token:
+            break
+
+    folders_by_name = {item["name"]: item for item in existing_folders if item.get("name")}
+    candidate_names = [class_name]
+    suffix_idx = 1
+    while f"{class_name}_{suffix_idx}" in folders_by_name:
+        candidate_names.append(f"{class_name}_{suffix_idx}")
+        suffix_idx += 1
+
+    def _create_final_folder(folder_name: str) -> tuple[str, str]:
+        created = service.files().create(
+            body={
+                "name": folder_name,
+                "mimeType": "application/vnd.google-apps.folder",
+                "parents": [admin_folder_id],
+                "appProperties": {"classSchema": schema_signature},
+            },
+            fields="id,name",
+        ).execute()
+        _write_folder_schema(created["id"])
+        return created["id"], created["name"]
+
+    final_class_folder_id = None
+    final_class_folder_name = class_name
+
+    for candidate in candidate_names:
+        folder_item = folders_by_name.get(candidate)
+        if not folder_item:
+            final_class_folder_id, final_class_folder_name = _create_final_folder(candidate)
+            break
+
+        folder_schema = _read_folder_schema(folder_item["id"], folder_item.get("appProperties"))
+        if folder_schema == schema_signature:
+            final_class_folder_id = folder_item["id"]
+            final_class_folder_name = folder_item["name"]
+            if not (folder_item.get("appProperties") or {}).get("classSchema"):
+                _write_folder_schema(final_class_folder_id)
+            break
+
+        if folder_schema is None and not _folder_has_other_content(folder_item["id"]):
+            final_class_folder_id = folder_item["id"]
+            final_class_folder_name = folder_item["name"]
+            _write_folder_schema(final_class_folder_id)
+            break
+
+    if final_class_folder_id is None:
+        new_name = class_name if class_name not in folders_by_name else f"{class_name}_{suffix_idx}"
+        final_class_folder_id, final_class_folder_name = _create_final_folder(new_name)
+
     final_labels_folder_id = find_or_create_folder(
         service,
         "labels",
-        final_project_folder_id,
+        final_class_folder_id,
     )
     final_images_folder_id = find_or_create_folder(
         service,
         "images",
-        final_project_folder_id,
+        final_class_folder_id,
     )
 
     moved_count = 0
-    labeled_image_names = set()
-    labeled_stems = set()
 
-    for img_id, item in image_map.items():
+    for _img_id, item in image_map.items():
         if not item["annotations"]:
             continue
 
@@ -2284,8 +2364,6 @@ async def admin_move_to_final(
             classes_by_id,
         )
 
-        label_filename = f"{Path(filename).stem}.txt"
-
         if label_text.strip():
             save_yolo_label(
                 final_labels_folder_id,
@@ -2293,7 +2371,7 @@ async def admin_move_to_final(
                 label_text,
             )
 
-            # Copy / store corresponding image into final images folder
+            # Copy / store corresponding image into shared admin/{class_name}/images folder
             image_ext = Path(filename).suffix
             image_target_name = filename if image_ext else f"{Path(filename).stem}.jpg"
             existing_img_id = _find_file_in_folder(service, image_target_name, final_images_folder_id)
@@ -2317,23 +2395,45 @@ async def admin_move_to_final(
                             mime_type or "image/jpeg",
                         )
 
-            labeled_image_names.add(image_target_name)
-            labeled_stems.add(Path(filename).stem)
             moved_count += 1
 
-    # Ensure ONLY images that have a corresponding label exist in final_images_folder_id
+    if moved_count == 0:
+        raise HTTPException(
+            status_code=400,
+            detail="No saved annotations with coordinates found for this project to move to final.",
+        )
+
+    def _list_all_drive_files(folder_id: str) -> list[dict]:
+        items: list[dict] = []
+        page_token = None
+        while True:
+            res = service.files().list(
+                q=f"'{folder_id}' in parents and trashed = false",
+                spaces="drive",
+                pageSize=1000,
+                pageToken=page_token,
+                fields="nextPageToken,files(id,name)",
+            ).execute()
+            items.extend(res.get("files", []))
+            page_token = res.get("nextPageToken")
+            if not page_token:
+                break
+        return items
+
+    # Ensure every image in admin/{class_name}/images has a matching .txt label in admin/{class_name}/labels
+    # without deleting files moved from other projects of the same class.
     try:
-        final_images_list = service.files().list(
-            q=f"'{final_images_folder_id}' in parents and trashed = false",
-            spaces="drive",
-            pageSize=1000,
-            fields="files(id,name)",
-        ).execute().get("files", [])
+        final_labels_list = _list_all_drive_files(final_labels_folder_id)
+        all_label_stems = {
+            Path(f_item["name"]).stem
+            for f_item in final_labels_list
+            if f_item.get("name", "").lower().endswith(".txt")
+        }
+        final_images_list = _list_all_drive_files(final_images_folder_id)
 
         for f_item in final_images_list:
             f_name = f_item.get("name", "")
-            f_stem = Path(f_name).stem
-            if f_name not in labeled_image_names and f_stem not in labeled_stems:
+            if Path(f_name).stem not in all_label_stems:
                 try:
                     service.files().delete(fileId=f_item["id"]).execute()
                 except Exception:
@@ -2344,7 +2444,7 @@ async def admin_move_to_final(
     return {
         "message": f"Successfully moved {moved_count} dataset items (images and labels) to final folder.",
         "count": moved_count,
-        "folder": f"{class_name}/{project_folder_name}",
+        "folder": f"admin/{final_class_folder_name}",
     }
 
 
