@@ -2,24 +2,26 @@ import base64
 import io
 import json
 import logging
-import os
-import tempfile
-import time
 import zipfile
 from pathlib import Path
 from typing import List, Optional
 
 import cv2
 import numpy as np
-import torch
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel
-from ultralytics import YOLO
 
 from app.services.model_studio import (
     SUPPORTED_MODEL_EXTENSIONS,
     convert_model_bytes,
+    extract_model_and_companions,
     inspect_model_bytes,
+)
+from app.services.universal_detector import (
+    LoadedDetectorModel,
+    VALID_PREPROCESS_MODES,
+    get_plate_class_indices,
+    load_detector_from_bytes,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,7 +35,6 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_MODEL_PATH = BASE_DIR / "models" / "best.pt"
 
 VALID_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
-IMAGE_SIZE = 1280
 
 
 class DetectionItem(BaseModel):
@@ -59,28 +60,7 @@ class ExportRequest(BaseModel):
     results: List[ImageResult]
 
 
-def is_plate_class(name: str) -> bool:
-    if not name:
-        return False
-    clean = str(name).strip().lower().replace("_", "").replace("-", "").replace(" ", "")
-    if "plate" in clean:
-        return True
-    if "licence" in clean or "license" in clean:
-        return True
-    if clean in {"lp", "np", "anpr", "alpr"}:
-        return True
-    return False
-
-
-def get_plate_class_indices(model: YOLO) -> list[int]:
-    if not hasattr(model, "names") or not model.names:
-        return [0]
-    if len(model.names) == 1:
-        return [int(list(model.names.keys())[0])]
-    return [int(idx) for idx, name in model.names.items() if is_plate_class(name)]
-
-
-def _extract_images_from_uploads(uploads: List[UploadFile], raw_pairs: List[tuple[str, bytes]]) -> List[tuple[str, bytes]]:
+def _extract_images_from_uploads(raw_pairs: List[tuple[str, bytes]]) -> List[tuple[str, bytes]]:
     extracted: List[tuple[str, bytes]] = []
     for fname, fbytes in raw_pairs:
         if not fbytes:
@@ -100,130 +80,48 @@ def _extract_images_from_uploads(uploads: List[UploadFile], raw_pairs: List[tupl
     return extracted
 
 
-def run_yolo_on_image(
-    model: YOLO,
-    img_bgr: np.ndarray,
-    conf: float,
-    allowed_indices: Optional[list[int]],
-    is_onnx: bool = False,
-) -> tuple[List[DetectionItem], str, float]:
-   
-    if allowed_indices is not None and len(getattr(model, "names", {}) or {}) > 1 and not allowed_indices:
-        return [], "", 0.0
-
-    h, w = img_bgr.shape[:2]
-    device = 0 if (torch.cuda.is_available() and not is_onnx) else "cpu"
-
-    predict_kwargs: dict = {
-        "source": img_bgr,
-        "conf": conf,
-        "device": device,
-        "verbose": False,
-    }
-    if not is_onnx:
-        predict_kwargs["imgsz"] = IMAGE_SIZE
-
-    t0 = time.perf_counter()
-    results = model.predict(**predict_kwargs)
-    inference_ms = round((time.perf_counter() - t0) * 1000, 2)
-
-    detections: List[DetectionItem] = []
-    yolo_lines: List[str] = []
-
-    names_map = getattr(model, "names", {}) or {}
-
-    for r in results:
-        if r.boxes is None:
-            continue
-        for b in r.boxes:
-            cls_idx = int(b.cls[0].item())
-            if isinstance(names_map, dict):
-                cls_name = str(names_map.get(cls_idx, f"class_{cls_idx}"))
-            elif isinstance(names_map, (list, tuple)) and 0 <= cls_idx < len(names_map):
-                cls_name = str(names_map[cls_idx])
-            else:
-                cls_name = f"class_{cls_idx}"
-
-            if allowed_indices is not None and len(names_map) > 1 and cls_idx not in allowed_indices:
-                continue
-
-            score = float(b.conf[0].item())
-            x1, y1, x2, y2 = b.xyxy[0].cpu().tolist()
-            x1 = max(0.0, min(float(w), x1))
-            y1 = max(0.0, min(float(h), y1))
-            x2 = max(0.0, min(float(w), x2))
-            y2 = max(0.0, min(float(h), y2))
-            if x2 <= x1 or y2 <= y1:
-                continue
-
-            xc = max(0.0, min(1.0, ((x1 + x2) / 2.0) / w))
-            yc = max(0.0, min(1.0, ((y1 + y2) / 2.0) / h))
-            bw = max(0.0, min(1.0, (x2 - x1) / w))
-            bh = max(0.0, min(1.0, (y2 - y1) / h))
-
-            yolo_class_id = 0 if (allowed_indices is not None and len(allowed_indices) <= 1) else cls_idx
-
-            detections.append(
-                DetectionItem(
-                    class_id=yolo_class_id,
-                    class_name=cls_name,
-                    confidence=round(score, 4),
-                    box=[round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
-                    yolo=[round(xc, 6), round(yc, 6), round(bw, 6), round(bh, 6)],
-                )
-            )
-            yolo_lines.append(f"{yolo_class_id} {xc:.6f} {yc:.6f} {bw:.6f} {bh:.6f}")
-
-    return detections, "\n".join(yolo_lines), inference_ms
-
-
-def _load_yolo_from_bytes(model_bytes: bytes, filename: str) -> tuple[YOLO, str, float, bool]:
-    ext = Path(filename).suffix.lower()
-    if ext not in {".pt", ".onnx"}:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Inference supports .pt and .onnx models (got '{filename}').",
-        )
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-        tmp.write(model_bytes)
-        tmp_path = tmp.name
-
-    t0 = time.perf_counter()
-    try:
-        is_onnx = ext == ".onnx"
-        model = YOLO(tmp_path, task="detect") if is_onnx else YOLO(tmp_path)
-        load_ms = round((time.perf_counter() - t0) * 1000, 2)
-        return model, tmp_path, load_ms, is_onnx
-    except Exception as exc:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-        raise HTTPException(status_code=400, detail=f"Failed to load '{filename}': {exc}") from exc
-
-
-@router.post("/inspect")
-async def inspect_model_endpoint(
-    model_file: Optional[UploadFile] = File(None),
-    use_system_model: bool = Form(False),
-):
+async def _resolve_model_payload(
+    use_system_model: bool,
+    model_file: Optional[UploadFile],
+    model_folder_files: List[UploadFile],
+) -> tuple[Optional[bytes], str, dict[str, bytes]]:
     if use_system_model:
         if not DEFAULT_MODEL_PATH.exists():
             raise HTTPException(status_code=404, detail="System best.pt was not found.")
-        file_bytes = DEFAULT_MODEL_PATH.read_bytes()
-        filename = "best.pt"
-    elif model_file and model_file.filename:
+        return DEFAULT_MODEL_PATH.read_bytes(), "best.pt", {}
+
+    if model_folder_files:
+        pairs = [(f.filename or "file", await f.read()) for f in model_folder_files if f.filename]
+        try:
+            primary_name, primary_bytes, companions = extract_model_and_companions(pairs)
+            return primary_bytes, primary_name, companions
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if model_file and model_file.filename:
         ext = Path(model_file.filename).suffix.lower()
         if ext not in SUPPORTED_MODEL_EXTENSIONS:
             raise HTTPException(
                 status_code=400,
                 detail="Unsupported model format. Upload .pt, .onnx, .pth, or .safetensors.",
             )
-        file_bytes = await model_file.read()
-        filename = model_file.filename
-    else:
-        raise HTTPException(status_code=400, detail="Please upload a model file to inspect.")
+        return await model_file.read(), model_file.filename, {}
+
+    raise HTTPException(status_code=400, detail="Please upload a model file or model folder.")
+
+
+@router.post("/inspect")
+async def inspect_model_endpoint(
+    model_file: Optional[UploadFile] = File(None),
+    model_folder_files: List[UploadFile] = File(default=[]),
+    use_system_model: bool = Form(False),
+):
+    file_bytes, filename, companions = await _resolve_model_payload(
+        use_system_model, model_file, model_folder_files
+    )
 
     try:
-        details = inspect_model_bytes(file_bytes, filename)
+        details = inspect_model_bytes(file_bytes or b"", filename, companion_files=companions)
         return {"success": True, "details": details}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -235,29 +133,24 @@ async def inspect_model_endpoint(
 @router.post("/convert")
 async def convert_model_endpoint(
     model_file: Optional[UploadFile] = File(None),
+    model_folder_files: List[UploadFile] = File(default=[]),
     use_system_model: bool = Form(False),
     target_format: str = Form("onnx"),
     precision: str = Form("fp32"),
     opset: int = Form(17),
 ):
-    if use_system_model:
-        if not DEFAULT_MODEL_PATH.exists():
-            raise HTTPException(status_code=404, detail="System best.pt was not found.")
-        file_bytes = DEFAULT_MODEL_PATH.read_bytes()
-        filename = "best.pt"
-    elif model_file and model_file.filename:
-        file_bytes = await model_file.read()
-        filename = model_file.filename
-    else:
-        raise HTTPException(status_code=400, detail="Please upload a model file to convert.")
+    file_bytes, filename, companions = await _resolve_model_payload(
+        use_system_model, model_file, model_folder_files
+    )
 
     try:
         out_bytes, out_filename, info = convert_model_bytes(
-            file_bytes=file_bytes,
+            file_bytes=file_bytes or b"",
             filename=filename,
             target_format=target_format,
             precision=precision,
             opset=opset,
+            companion_files=companions,
         )
         return Response(
             content=out_bytes,
@@ -278,48 +171,46 @@ async def convert_model_endpoint(
 @router.post("/run")
 async def run_model_test(
     model_file: Optional[UploadFile] = File(None),
+    model_folder_files: List[UploadFile] = File(default=[]),
     files: List[UploadFile] = File(...),
     confidence: float = Form(0.25),
     scope: str = Form("plates_only"),
+    preprocess_mode: str = Form("auto"),
 ):
-    temp_model_path: Optional[str] = None
-    model: Optional[YOLO] = None
-    is_onnx = False
+    detector: Optional[LoadedDetectorModel] = None
+    norm_mode = preprocess_mode if preprocess_mode in VALID_PREPROCESS_MODES else "auto"
 
     try:
-        t0 = time.perf_counter()
-        if model_file and model_file.filename:
-            model_bytes = await model_file.read()
-            model, temp_model_path, load_ms, is_onnx = _load_yolo_from_bytes(
-                model_bytes, model_file.filename
+        if model_folder_files:
+            pairs = [(f.filename or "file", await f.read()) for f in model_folder_files if f.filename]
+            primary_name, primary_bytes, companions = extract_model_and_companions(pairs)
+            detector = load_detector_from_bytes(
+                primary_bytes, primary_name, companion_files=companions
             )
+        elif model_file and model_file.filename:
+            model_bytes = await model_file.read()
+            detector = load_detector_from_bytes(model_bytes, model_file.filename)
         else:
-            if not DEFAULT_MODEL_PATH.exists():
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Default model not found at {DEFAULT_MODEL_PATH}.",
-                )
-            model = YOLO(str(DEFAULT_MODEL_PATH))
-            load_ms = round((time.perf_counter() - t0) * 1000, 2)
+            detector = load_detector_from_bytes(
+                None, "best.pt", default_model_path=DEFAULT_MODEL_PATH
+            )
 
-        names_map = getattr(model, "names", {}) or {}
-        all_model_classes = list(names_map.values()) if isinstance(names_map, dict) else list(names_map)
-        plate_indices = get_plate_class_indices(model)
+        names_map = detector.names_map
+        all_model_classes = [names_map[k] for k in sorted(names_map.keys())]
+        plate_indices = get_plate_class_indices(names_map)
         allowed_indices = plate_indices if scope == "plates_only" else None
-        matched_class_names = [
-            names_map[i] for i in plate_indices if isinstance(names_map, dict) and i in names_map
-        ]
+        matched_class_names = [names_map[i] for i in plate_indices if i in names_map]
 
         warning_message: Optional[str] = None
         if scope == "plates_only" and len(all_model_classes) > 1 and not plate_indices:
             warning_message = (
-                f"Active model '{model_file.filename if model_file else 'System best.pt'}' does not contain "
+                f"Active model '{detector.model_name}' does not contain "
                 f"a 'plate' or 'licence-plate' class (model classes: {', '.join(all_model_classes[:8])}{'...' if len(all_model_classes) > 8 else ''}). "
-                f"Switch Scope to 'All Model Classes' to view all detections."
+                f"Switch Scope to 'All Classes' to view all detections."
             )
 
         raw_pairs = [(u.filename or "image.jpg", await u.read()) for u in files]
-        extracted_images = _extract_images_from_uploads(files, raw_pairs)
+        extracted_images = _extract_images_from_uploads(raw_pairs)
 
         if not extracted_images:
             raise HTTPException(
@@ -339,9 +230,10 @@ async def run_model_test(
                 continue
 
             h, w = img_bgr.shape[:2]
-            detections, yolo_txt, inf_ms = run_yolo_on_image(
-                model, img_bgr, confidence, allowed_indices, is_onnx=is_onnx
+            raw_dets, yolo_txt, inf_ms = detector.run_image(
+                img_bgr, confidence, allowed_indices, preprocess_mode=norm_mode
             )
+            detections = [DetectionItem(**d) for d in raw_dets]
             all_inf_times.append(inf_ms)
 
             for d in detections:
@@ -377,21 +269,26 @@ async def run_model_test(
             "total_images": len(results),
             "total_detections": total_detections,
             "avg_confidence": avg_conf,
-            "load_time_ms": load_ms,
+            "load_time_ms": detector.load_time_ms,
             "avg_inference_ms": avg_inf_ms,
-            "model_name": model_file.filename if model_file and model_file.filename else "System best.pt",
+            "model_name": detector.model_name,
+            "architecture": detector.architecture,
             "model_classes": all_model_classes,
             "plate_classes": matched_class_names if scope == "plates_only" else all_model_classes,
             "scope": scope,
             "warning": warning_message,
             "results": results,
         }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Model inference failed")
+        raise HTTPException(status_code=500, detail=f"Inference failed: {exc}") from exc
     finally:
-        if temp_model_path and os.path.exists(temp_model_path):
-            try:
-                os.remove(temp_model_path)
-            except OSError as exc:
-                logger.warning("Could not remove temp model file %s: %s", temp_model_path, exc)
+        if detector is not None:
+            detector.cleanup()
 
 
 @router.post("/compare")
@@ -401,9 +298,11 @@ async def compare_models_endpoint(
     include_system_model: bool = Form(False),
     confidence: float = Form(0.25),
     scope: str = Form("all"),
+    preprocess_mode: str = Form("auto"),
 ):
+    norm_mode = preprocess_mode if preprocess_mode in VALID_PREPROCESS_MODES else "auto"
     raw_pairs = [(u.filename or "image.jpg", await u.read()) for u in files]
-    extracted_images = _extract_images_from_uploads(files, raw_pairs)
+    extracted_images = _extract_images_from_uploads(raw_pairs)
     if not extracted_images:
         raise HTTPException(status_code=400, detail="Please upload at least one valid image or ZIP.")
 
@@ -417,7 +316,7 @@ async def compare_models_endpoint(
     if len(models_to_run) < 2:
         raise HTTPException(
             status_code=400,
-            detail="Please select at least 2 models to compare (e.g. two uploaded .pt/.onnx files, or System best.pt + one uploaded model).",
+            detail="Please select at least 2 models to compare (.pt, .onnx, .pth, .safetensors, or System best.pt).",
         )
 
     decoded_images: List[tuple[str, np.ndarray, int, int, str]] = []
@@ -453,23 +352,17 @@ async def compare_models_endpoint(
     ]
 
     for m_name, m_bytes in models_to_run:
-        temp_path: Optional[str] = None
+        detector: Optional[LoadedDetectorModel] = None
         try:
-            t0 = time.perf_counter()
-            if m_bytes is None:
-                if not DEFAULT_MODEL_PATH.exists():
-                    raise HTTPException(status_code=404, detail="System best.pt not found.")
-                yolo_model = YOLO(str(DEFAULT_MODEL_PATH))
-                load_ms = round((time.perf_counter() - t0) * 1000, 2)
-                is_onnx = False
-                fmt = "PT (System)"
-            else:
-                yolo_model, temp_path, load_ms, is_onnx = _load_yolo_from_bytes(m_bytes, m_name)
-                fmt = Path(m_name).suffix.lstrip(".").upper()
+            detector = load_detector_from_bytes(
+                m_bytes,
+                m_name,
+                default_model_path=DEFAULT_MODEL_PATH if m_bytes is None else None,
+            )
 
-            names_map = getattr(yolo_model, "names", {}) or {}
-            model_classes = list(names_map.values()) if isinstance(names_map, dict) else list(names_map)
-            allowed_indices = get_plate_class_indices(yolo_model) if scope == "plates_only" else None
+            names_map = detector.names_map
+            model_classes = [names_map[k] for k in sorted(names_map.keys())]
+            allowed_indices = get_plate_class_indices(names_map) if scope == "plates_only" else None
 
             total_det = 0
             confs: List[float] = []
@@ -477,9 +370,10 @@ async def compare_models_endpoint(
             detected_class_set: set[str] = set()
 
             for idx, (_img_name, img_bgr, _w, _h, _b64) in enumerate(decoded_images):
-                dets, yolo_txt, inf_ms = run_yolo_on_image(
-                    yolo_model, img_bgr, confidence, allowed_indices, is_onnx=is_onnx
+                raw_dets, yolo_txt, inf_ms = detector.run_image(
+                    img_bgr, confidence, allowed_indices, preprocess_mode=norm_mode
                 )
+                dets = [DetectionItem(**d) for d in raw_dets]
                 inf_times.append(inf_ms)
                 img_confs = [d.confidence for d in dets]
                 total_det += len(dets)
@@ -488,8 +382,9 @@ async def compare_models_endpoint(
                     detected_class_set.add(d.class_name)
 
                 per_image_map[idx]["results_by_model"].append({
-                    "model_name": m_name,
-                    "format": fmt,
+                    "model_name": detector.model_name,
+                    "format": detector.file_format,
+                    "architecture": detector.architecture,
                     "inference_ms": inf_ms,
                     "detection_count": len(dets),
                     "avg_confidence": round(sum(img_confs) / len(img_confs), 4) if img_confs else 0.0,
@@ -498,9 +393,10 @@ async def compare_models_endpoint(
                 })
 
             model_summaries.append({
-                "model_name": m_name,
-                "format": fmt,
-                "load_time_ms": load_ms,
+                "model_name": detector.model_name,
+                "format": detector.file_format,
+                "architecture": detector.architecture,
+                "load_time_ms": detector.load_time_ms,
                 "avg_inference_ms": round(sum(inf_times) / len(inf_times), 2) if inf_times else 0.0,
                 "total_detections": total_det,
                 "avg_confidence": round(sum(confs) / len(confs), 4) if confs else 0.0,
@@ -508,12 +404,16 @@ async def compare_models_endpoint(
                 "model_classes": model_classes,
                 "detected_classes": sorted(detected_class_set),
             })
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"{m_name}: {exc}") from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.exception("Comparison failed on model %s", m_name)
+            raise HTTPException(status_code=500, detail=f"Comparison failed on '{m_name}': {exc}") from exc
         finally:
-            if temp_path and os.path.exists(temp_path):
-                try:
-                    os.remove(temp_path)
-                except OSError as exc:
-                    logger.warning("Could not remove temp comparison model %s: %s", temp_path, exc)
+            if detector is not None:
+                detector.cleanup()
 
     return {
         "success": True,

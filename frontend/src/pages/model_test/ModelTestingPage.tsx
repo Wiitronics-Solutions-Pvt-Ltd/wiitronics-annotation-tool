@@ -57,6 +57,7 @@ interface ModelTestResponse {
   load_time_ms?: number
   avg_inference_ms?: number
   model_name: string
+  architecture?: string
   model_classes: string[]
   plate_classes?: string[]
   scope?: string
@@ -67,6 +68,7 @@ interface ModelTestResponse {
 interface InspectedModelDetails {
   filename: string
   file_type: string
+  architecture_family?: string
   model_kind: string
   file_size_bytes: number
   file_size_display: string
@@ -85,10 +87,10 @@ interface InspectedModelDetails {
   ir_version?: number | null
   producer?: string | null
   classes: Array<{ class_id: number; class_name: string }>
+  inferred_class_count?: number | null
   can_export_onnx: boolean
   can_run_detection: boolean
   metadata: Record<string, unknown>
-  sample_layers: Array<{ name: string; shape: number[]; dtype: string }>
 }
 
 interface ConversionSummary {
@@ -104,6 +106,7 @@ interface ConversionSummary {
 interface CompareModelSummary {
   model_name: string
   format: string
+  architecture?: string
   load_time_ms: number
   avg_inference_ms: number
   total_detections: number
@@ -121,6 +124,7 @@ interface CompareImageResult {
   results_by_model: Array<{
     model_name: string
     format: string
+    architecture?: string
     inference_ms: number
     detection_count: number
     avg_confidence: number
@@ -142,6 +146,11 @@ interface ModelTestingPageProps {
   onBack: () => void
 }
 
+const MODEL_EXTENSIONS = ['.pt', '.onnx', '.pth', '.safetensors'] as const
+
+const isSupportedModelFile = (name: string): boolean =>
+  MODEL_EXTENSIONS.some(ext => name.toLowerCase().endsWith(ext))
+
 const formatShape = (shape: Array<number | string> | undefined): string => {
   if (!shape || shape.length === 0) return 'N/A'
   return `[${shape.join(', ')}]`
@@ -157,13 +166,17 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const [theme, , toggleTheme] = useAppTheme()
   const [activeTab, setActiveTab] = useState<StudioTab>('inspect')
 
+  const [inspectSourceMode, setInspectSourceMode] = useState<'file' | 'folder'>('file')
   const [inspectFile, setInspectFile] = useState<File | null>(null)
+  const [inspectFolderFiles, setInspectFolderFiles] = useState<File[]>([])
   const [inspectLoading, setInspectLoading] = useState(false)
   const [inspectError, setInspectError] = useState<string | null>(null)
   const [inspectResult, setInspectResult] = useState<InspectedModelDetails | null>(null)
   const inspectInputRef = useRef<HTMLInputElement>(null)
+  const inspectFolderInputRef = useRef<HTMLInputElement>(null)
 
   const [convertFile, setConvertFile] = useState<File | null>(null)
+  const [convertFolderFiles, setConvertFolderFiles] = useState<File[]>([])
   const [convertUseSystem, setConvertUseSystem] = useState(false)
   const [targetFormat, setTargetFormat] = useState<'onnx' | 'pt' | 'pth' | 'safetensors'>('onnx')
   const [precision, setPrecision] = useState<'fp32' | 'fp16' | 'int8'>('fp32')
@@ -172,10 +185,13 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const [convertError, setConvertError] = useState<string | null>(null)
   const [convertSummary, setConvertSummary] = useState<ConversionSummary | null>(null)
   const convertInputRef = useRef<HTMLInputElement>(null)
+  const convertFolderInputRef = useRef<HTMLInputElement>(null)
 
   const [modelFile, setModelFile] = useState<File | null>(null)
+  const [modelFolderFiles, setModelFolderFiles] = useState<File[]>([])
   const [useSystemModel, setUseSystemModel] = useState(true)
   const [testScope, setTestScope] = useState<'all' | 'plates_only'>('plates_only')
+  const [preprocessMode, setPreprocessMode] = useState<'auto' | 'yolo' | 'imagenet' | 'raw_255'>('auto')
   const [uploadType, setUploadType] = useState<'files' | 'zip' | 'folder'>('files')
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [confidence, setConfidence] = useState<number>(0.25)
@@ -190,6 +206,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const folderInputRef = useRef<HTMLInputElement>(null)
   const zipInputRef = useRef<HTMLInputElement>(null)
   const modelInputRef = useRef<HTMLInputElement>(null)
+  const modelFolderInputRef = useRef<HTMLInputElement>(null)
 
   const [compareIncludeSystem, setCompareIncludeSystem] = useState(true)
   const [compareModels, setCompareModels] = useState<File[]>([])
@@ -197,6 +214,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const [compareImages, setCompareImages] = useState<File[]>([])
   const [compareConfidence, setCompareConfidence] = useState<number>(0.25)
   const [compareScope, setCompareScope] = useState<'all' | 'plates_only'>('all')
+  const [comparePreprocessMode, setComparePreprocessMode] = useState<'auto' | 'yolo' | 'imagenet' | 'raw_255'>('auto')
   const [compareLoading, setCompareLoading] = useState(false)
   const [compareError, setCompareError] = useState<string | null>(null)
   const [compareResult, setCompareResult] = useState<CompareResponse | null>(null)
@@ -207,12 +225,14 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const compareZipInputRef = useRef<HTMLInputElement>(null)
   const compareFolderInputRef = useRef<HTMLInputElement>(null)
 
-  const runInspect = async (file: File | null, useSystem: boolean) => {
+  const runInspect = async (file: File | null, useSystem: boolean, folderFiles: File[] = []) => {
     setInspectLoading(true)
     setInspectError(null)
     const formData = new FormData()
     if (useSystem) {
       formData.append('use_system_model', 'true')
+    } else if (folderFiles.length > 0) {
+      folderFiles.forEach(f => formData.append('model_folder_files', f, f.name))
     } else if (file) {
       formData.append('model_file', file, file.name)
     } else {
@@ -241,45 +261,79 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    const lower = file.name.toLowerCase()
-    if (!['.pt', '.onnx', '.pth', '.safetensors'].some(ext => lower.endsWith(ext))) {
+    if (!isSupportedModelFile(file.name)) {
       setInspectError('Supported formats: .pt, .onnx, .pth, .safetensors')
       return
     }
+    setInspectFolderFiles([])
     setInspectFile(file)
     void runInspect(file, false)
+  }
+
+  const handleInspectFolderChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : []
+    e.target.value = ''
+    if (files.length === 0) return
+    const hasModel = files.some(f => isSupportedModelFile(f.name))
+    if (!hasModel) {
+      setInspectError('Selected folder does not contain a .pt, .onnx, .pth, or .safetensors model.')
+      return
+    }
+    setInspectFile(null)
+    setInspectFolderFiles(files)
+    void runInspect(null, false, files)
   }
 
   const handleConvertFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    const lower = file.name.toLowerCase()
-    if (!['.pt', '.onnx', '.pth', '.safetensors'].some(ext => lower.endsWith(ext))) {
+    if (!isSupportedModelFile(file.name)) {
       setConvertError('Supported formats: .pt, .onnx, .pth, .safetensors')
       return
     }
+    setConvertFolderFiles([])
     setConvertFile(file)
     setConvertUseSystem(false)
     setConvertError(null)
     setConvertSummary(null)
   }
 
+  const handleConvertFolderChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : []
+    e.target.value = ''
+    if (files.length === 0) return
+    if (!files.some(f => isSupportedModelFile(f.name))) {
+      setConvertError('Selected folder does not contain a .pt, .onnx, .pth, or .safetensors model.')
+      return
+    }
+    setConvertFile(null)
+    setConvertFolderFiles(files)
+    setConvertUseSystem(false)
+    setConvertError(null)
+    setConvertSummary(null)
+  }
+
+  const convertPrimaryModelName = useMemo(() => {
+    if (convertUseSystem) return 'best.pt'
+    if (convertFile) return convertFile.name
+    const found = convertFolderFiles.find(f => isSupportedModelFile(f.name))
+    return found ? found.name : ''
+  }, [convertUseSystem, convertFile, convertFolderFiles])
+
   const predictedConvertedFilename = useMemo(() => {
-    const baseName = convertUseSystem
-      ? 'best'
-      : convertFile
-        ? convertFile.name.replace(/\.[^/.]+$/, '')
-        : 'model'
+    const baseName = convertPrimaryModelName
+      ? convertPrimaryModelName.replace(/\.[^/.]+$/, '')
+      : 'model'
     if (targetFormat === 'onnx') {
       return `${baseName}_${precision}_onnx_opset${opset}.onnx`
     }
     return `${baseName}_${precision}_${targetFormat}.${targetFormat}`
-  }, [convertFile, convertUseSystem, targetFormat, precision, opset])
+  }, [convertPrimaryModelName, targetFormat, precision, opset])
 
   const handleRunConvert = async () => {
-    if (!convertUseSystem && !convertFile) {
-      setConvertError('Please select a model file or choose System best.pt.')
+    if (!convertUseSystem && !convertFile && convertFolderFiles.length === 0) {
+      setConvertError('Please select a model file, model folder, or choose System best.pt.')
       return
     }
 
@@ -290,6 +344,8 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
     const formData = new FormData()
     if (convertUseSystem) {
       formData.append('use_system_model', 'true')
+    } else if (convertFolderFiles.length > 0) {
+      convertFolderFiles.forEach(f => formData.append('model_folder_files', f, f.name))
     } else if (convertFile) {
       formData.append('model_file', convertFile, convertFile.name)
     }
@@ -313,7 +369,8 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
       if (infoHeader) {
         try {
           parsedInfo = JSON.parse(infoHeader)
-        } catch {
+        } catch (parseErr) {
+          console.warn('Could not parse X-Conversion-Info header:', parseErr)
           parsedInfo = null
         }
       }
@@ -330,7 +387,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
 
       setConvertSummary(
         parsedInfo || {
-          source: convertUseSystem ? 'best.pt' : convertFile?.name || 'model',
+          source: convertPrimaryModelName || 'model',
           output_filename: predictedConvertedFilename,
           target_format: targetFormat,
           precision: precision.toUpperCase(),
@@ -349,16 +406,31 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
   const handleModelChange = (e: ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0]
-      const lower = file.name.toLowerCase()
-      if (!lower.endsWith('.pt') && !lower.endsWith('.onnx')) {
-        setError('Single Model Test inference supports .pt and .onnx files.')
+      if (!isSupportedModelFile(file.name)) {
+        setError('Single Model Test supports .pt, .onnx, .pth, and .safetensors files.')
         return
       }
+      setModelFolderFiles([])
       setModelFile(file)
       setUseSystemModel(false)
       setTestScope('all')
       setError(null)
     }
+  }
+
+  const handleModelFolderChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : []
+    e.target.value = ''
+    if (files.length === 0) return
+    if (!files.some(f => isSupportedModelFile(f.name))) {
+      setError('Selected model folder does not contain a .pt, .onnx, .pth, or .safetensors file.')
+      return
+    }
+    setModelFile(null)
+    setModelFolderFiles(files)
+    setUseSystemModel(false)
+    setTestScope('all')
+    setError(null)
   }
 
   const handleFilesChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -378,11 +450,14 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
     setError(null)
 
     const formData = new FormData()
-    if (!useSystemModel && modelFile) {
+    if (!useSystemModel && modelFolderFiles.length > 0) {
+      modelFolderFiles.forEach(f => formData.append('model_folder_files', f, f.name))
+    } else if (!useSystemModel && modelFile) {
       formData.append('model_file', modelFile, modelFile.name)
     }
     formData.append('confidence', String(confidence))
     formData.append('scope', testScope)
+    formData.append('preprocess_mode', preprocessMode)
     selectedFiles.forEach(file => formData.append('files', file, file.name))
 
     try {
@@ -442,9 +517,8 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
 
     const valid: File[] = []
     for (const f of incoming) {
-      const lower = f.name.toLowerCase()
-      if (!lower.endsWith('.pt') && !lower.endsWith('.onnx')) {
-        setCompareError(`Skipped "${f.name}": Comparison inference supports .pt and .onnx models.`)
+      if (!isSupportedModelFile(f.name)) {
+        setCompareError(`Skipped "${f.name}": Comparison inference supports .pt, .onnx, .pth, and .safetensors models.`)
         continue
       }
       valid.push(f)
@@ -480,6 +554,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
     formData.append('include_system_model', String(compareIncludeSystem))
     formData.append('confidence', String(compareConfidence))
     formData.append('scope', compareScope)
+    formData.append('preprocess_mode', comparePreprocessMode)
     compareModels.forEach(m => formData.append('model_files', m, m.name))
     compareImages.forEach(img => formData.append('files', img, img.name))
 
@@ -625,19 +700,71 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
               <b>Upload Any Model</b>
             </div>
 
+            <div className="test-type-tabs">
+              <button
+                type="button"
+                className={inspectSourceMode === 'file' ? 'active' : ''}
+                onClick={() => {
+                  setInspectSourceMode('file')
+                  setInspectFolderFiles([])
+                  setInspectError(null)
+                }}
+              >
+                <UploadCloud size={14} />
+                Model File
+              </button>
+              <button
+                type="button"
+                className={inspectSourceMode === 'folder' ? 'active' : ''}
+                onClick={() => {
+                  setInspectSourceMode('folder')
+                  setInspectFile(null)
+                  setInspectError(null)
+                }}
+              >
+                <FolderUp size={14} />
+                Model Folder
+              </button>
+            </div>
+
             <div
               className="test-dropzone"
-              onClick={() => inspectInputRef.current?.click()}
+              onClick={() => {
+                if (inspectSourceMode === 'folder') {
+                  inspectFolderInputRef.current?.click()
+                } else {
+                  inspectInputRef.current?.click()
+                }
+              }}
             >
               <UploadCloud size={32} className="test-drop-icon" />
-              <p>{inspectFile ? inspectFile.name : 'Click to upload model file'}</p>
-              <small>Supports .pt, .onnx, .pth, .safetensors</small>
+              <p>
+                {inspectSourceMode === 'folder'
+                  ? inspectFolderFiles.length > 0
+                    ? `${inspectFolderFiles.length} folder file(s) loaded`
+                    : 'Click to upload model folder'
+                  : inspectFile
+                    ? inspectFile.name
+                    : 'Click to upload model file'}
+              </p>
+              <small>
+                {inspectSourceMode === 'folder'
+                  ? 'Reads .pt, .onnx, .pth, .safetensors + config.json / data.yaml / classes.txt'
+                  : 'Supports .pt, .onnx, .pth, .safetensors'}
+              </small>
               <input
                 ref={inspectInputRef}
                 type="file"
                 accept=".pt,.onnx,.pth,.safetensors"
                 style={{ display: 'none' }}
                 onChange={handleInspectFileChange}
+              />
+              <input
+                ref={inspectFolderInputRef}
+                type="file"
+                {...({ webkitdirectory: '', directory: '' } as any)}
+                style={{ display: 'none' }}
+                onChange={handleInspectFolderChange}
               />
             </div>
 
@@ -647,6 +774,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
               disabled={inspectLoading}
               onClick={() => {
                 setInspectFile(null)
+                setInspectFolderFiles([])
                 void runInspect(null, true)
               }}
             >
@@ -654,12 +782,12 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
               <span>Inspect System best.pt</span>
             </button>
 
-            {inspectFile && (
+            {(inspectFile || inspectFolderFiles.length > 0) && (
               <button
                 type="button"
                 className="test-run-btn"
                 disabled={inspectLoading}
-                onClick={() => void runInspect(inspectFile, false)}
+                onClick={() => void runInspect(inspectFile, false, inspectFolderFiles)}
               >
                 {inspectLoading ? (
                   <>
@@ -669,7 +797,12 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 ) : (
                   <>
                     <SearchCheck size={16} />
-                    <span>Re-Inspect {inspectFile.name}</span>
+                    <span>
+                      Re-Inspect{' '}
+                      {inspectFile
+                        ? inspectFile.name
+                        : inspectFolderFiles.find(f => isSupportedModelFile(f.name))?.name || 'Folder'}
+                    </span>
                   </>
                 )}
               </button>
@@ -680,8 +813,8 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
             <div className="test-info-note">
               <Info size={15} />
               <span>
-                Inspects architecture, tensor precision, input/output shapes, parameter count,
-                load time, inference engine, and embedded class IDs/names.
+                Inspects architecture family, tensor precision, input/output shapes, parameter count,
+                load time, inference engine, and class IDs/names.
               </span>
             </div>
           </aside>
@@ -691,7 +824,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
               <div className="test-empty-state">
                 <Loader2 size={44} className="test-spin test-empty-icon" />
                 <h3>Analyzing Model Structure...</h3>
-                <p>Reading weights, input/output tensors, runtime metadata, and classes.</p>
+                <p>Reading architecture, input/output shapes, runtime metadata, and classes.</p>
               </div>
             ) : inspectResult ? (
               <div className="studio-panel-stack">
@@ -711,11 +844,11 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                   </div>
                   <div className="test-metric">
                     <b>{formatParams(inspectResult.total_parameters)}</b>
-                    <span>Total Weights / Params</span>
+                    <span>Total Parameters</span>
                   </div>
                   <div className="test-metric">
                     <b>{inspectResult.layer_count}</b>
-                    <span>Layers / Tensors</span>
+                    <span>Layers / Nodes</span>
                   </div>
                 </div>
 
@@ -728,11 +861,13 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                     </div>
                     <div className="studio-kv-list">
                       <div><span>Filename</span><strong>{inspectResult.filename}</strong></div>
+                      <div><span>Architecture Family</span><strong>{inspectResult.architecture_family || inspectResult.model_kind}</strong></div>
                       <div><span>Model Kind</span><strong>{inspectResult.model_kind}</strong></div>
                       <div><span>Inference Runtime</span><strong>{inspectResult.inference_runtime}</strong></div>
                       <div><span>Primary Precision</span><strong>{inspectResult.precision}</strong></div>
                       <div><span>ONNX Opset</span><strong>{inspectResult.opset_version ?? 'N/A'}</strong></div>
-                      <div><span>Can Export to ONNX</span><strong>{inspectResult.can_export_onnx ? 'Yes' : 'Weights only (no graph)'}</strong></div>
+                      <div><span>Can Run Detection</span><strong>{inspectResult.can_run_detection ? 'Yes' : 'Weights only (needs graph/config)'}</strong></div>
+                      <div><span>Can Export to ONNX</span><strong>{inspectResult.can_export_onnx ? 'Yes' : 'Weights only (needs graph/config)'}</strong></div>
                     </div>
                   </div>
 
@@ -745,6 +880,22 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                       <div><span>Input Type</span><strong>{inspectResult.input_type || 'N/A'}</strong></div>
                       <div><span>Input Shape</span><strong className="mono">{formatShape(inspectResult.input_shape)}</strong></div>
                       <div><span>Output Shape</span><strong className="mono">{formatShape(inspectResult.output_shape)}</strong></div>
+                      {inspectResult.inputs.length > 1 && (
+                        <div>
+                          <span>All Inputs ({inspectResult.inputs.length})</span>
+                          <strong className="mono">
+                            {inspectResult.inputs.map(i => `${i.name}${formatShape(i.shape)}`).join(', ')}
+                          </strong>
+                        </div>
+                      )}
+                      {inspectResult.outputs.length > 1 && (
+                        <div>
+                          <span>All Outputs ({inspectResult.outputs.length})</span>
+                          <strong className="mono">
+                            {inspectResult.outputs.map(o => `${o.name}${formatShape(o.shape)}`).join(', ')}
+                          </strong>
+                        </div>
+                      )}
                       <div>
                         <span>Weight DTypes</span>
                         <strong>
@@ -761,7 +912,13 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 <div className="studio-card">
                   <div className="studio-card-header">
                     <Sparkles size={16} />
-                    <h3>Class IDs & Class Names ({inspectResult.classes.length})</h3>
+                    <h3>
+                      Class IDs & Class Names (
+                      {inspectResult.classes.length > 0
+                        ? inspectResult.classes.length
+                        : inspectResult.inferred_class_count ?? 0}
+                      )
+                    </h3>
                   </div>
                   {inspectResult.classes.length > 0 ? (
                     <div className="studio-class-grid">
@@ -774,49 +931,21 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                     </div>
                   ) : (
                     <p className="studio-muted-text">
-                      No class names embedded inside this file (common for raw .pth / .safetensors state dicts).
+                      {inspectResult.inferred_class_count
+                        ? `Detected ${inspectResult.inferred_class_count} output class(es) from model head, but no text labels are embedded in this file. Upload the model folder with config.json / data.yaml / classes.txt to resolve class names.`
+                        : 'No class names embedded inside this file. Upload a model folder containing config.json / data.yaml / classes.txt to resolve class labels.'}
                     </p>
                   )}
                 </div>
-
-                {/* SAMPLE TENSORS TABLE */}
-                {inspectResult.sample_layers.length > 0 && (
-                  <div className="studio-card">
-                    <div className="studio-card-header">
-                      <Layers size={16} />
-                      <h3>Sample Layers / Weight Tensors (First {inspectResult.sample_layers.length})</h3>
-                    </div>
-                    <TableViewWrapper title="Model Layers & Tensor Shapes">
-                      <table className="studio-table">
-                        <thead>
-                          <tr>
-                            <th>Tensor / Layer Name</th>
-                            <th>Shape</th>
-                            <th>DType</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {inspectResult.sample_layers.map((layer, idx) => (
-                            <tr key={idx}>
-                              <td className="mono">{layer.name}</td>
-                              <td className="mono">{formatShape(layer.shape)}</td>
-                              <td>{layer.dtype}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </TableViewWrapper>
-                  </div>
-                )}
               </div>
             ) : (
               <div className="test-empty-state">
                 <SearchCheck size={48} className="test-empty-icon" />
                 <h3>Model Inspector</h3>
                 <p>
-                  Upload any <strong>.pt, .onnx, .pth, or .safetensors</strong> model on the left
-                  (or inspect System <strong>best.pt</strong>) to see input/output shapes, weights,
-                  load time, inference backend, and class IDs/names.
+                  Upload any <strong>.pt, .onnx, .pth, or .safetensors</strong> file or model folder on the left
+                  (or inspect System <strong>best.pt</strong>) to see architecture details, input/output shapes,
+                  inference backend, and class IDs/names.
                 </p>
               </div>
             )}
@@ -842,6 +971,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                   onChange={() => {
                     setConvertUseSystem(true)
                     setConvertFile(null)
+                    setConvertFolderFiles([])
                     setConvertError(null)
                   }}
                 />
@@ -855,9 +985,10 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 <input
                   type="radio"
                   name="convert_source"
-                  checked={!convertUseSystem}
+                  checked={!convertUseSystem && convertFolderFiles.length === 0}
                   onChange={() => {
                     setConvertUseSystem(false)
+                    setConvertFolderFiles([])
                     convertInputRef.current?.click()
                   }}
                 />
@@ -871,12 +1002,40 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 </div>
               </label>
 
+              <label className="test-radio-label">
+                <input
+                  type="radio"
+                  name="convert_source"
+                  checked={!convertUseSystem && convertFolderFiles.length > 0}
+                  onChange={() => {
+                    setConvertUseSystem(false)
+                    setConvertFile(null)
+                    convertFolderInputRef.current?.click()
+                  }}
+                />
+                <div>
+                  <strong>Upload Model Folder</strong>
+                  <span>
+                    {convertFolderFiles.length > 0
+                      ? `${convertPrimaryModelName} (+${convertFolderFiles.length - 1} file(s))`
+                      : 'Model + companion .yaml / config.json'}
+                  </span>
+                </div>
+              </label>
+
               <input
                 ref={convertInputRef}
                 type="file"
                 accept=".pt,.onnx,.pth,.safetensors"
                 style={{ display: 'none' }}
                 onChange={handleConvertFileChange}
+              />
+              <input
+                ref={convertFolderInputRef}
+                type="file"
+                {...({ webkitdirectory: '', directory: '' } as any)}
+                style={{ display: 'none' }}
+                onChange={handleConvertFolderChange}
               />
             </div>
 
@@ -938,7 +1097,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
             <button
               type="button"
               className="test-run-btn"
-              disabled={convertLoading || (!convertUseSystem && !convertFile)}
+              disabled={convertLoading || (!convertUseSystem && !convertFile && convertFolderFiles.length === 0)}
               onClick={() => void handleRunConvert()}
             >
               {convertLoading ? (
@@ -1020,6 +1179,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                   onChange={() => {
                     setUseSystemModel(true)
                     setModelFile(null)
+                    setModelFolderFiles([])
                     setTestScope('plates_only')
                   }}
                 />
@@ -1033,24 +1193,53 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 <input
                   type="radio"
                   name="model_choice"
-                  checked={!useSystemModel}
+                  checked={!useSystemModel && modelFolderFiles.length === 0}
                   onChange={() => {
                     setUseSystemModel(false)
+                    setModelFolderFiles([])
                     modelInputRef.current?.click()
                   }}
                 />
                 <div>
-                  <strong>Custom Model (.pt / .onnx)</strong>
-                  <span>{modelFile ? modelFile.name : 'Click to select .pt or .onnx weights'}</span>
+                  <strong>Custom Model (.pt / .onnx / .pth / .safetensors)</strong>
+                  <span>{modelFile ? modelFile.name : 'YOLO, DETR, RF-DETR, RT-DETR, TorchVision, ONNX'}</span>
+                </div>
+              </label>
+
+              <label className="test-radio-label">
+                <input
+                  type="radio"
+                  name="model_choice"
+                  checked={!useSystemModel && modelFolderFiles.length > 0}
+                  onChange={() => {
+                    setUseSystemModel(false)
+                    setModelFile(null)
+                    modelFolderInputRef.current?.click()
+                  }}
+                />
+                <div>
+                  <strong>Custom Model Folder</strong>
+                  <span>
+                    {modelFolderFiles.length > 0
+                      ? `${modelFolderFiles.find(f => isSupportedModelFile(f.name))?.name || 'Model'} (+${modelFolderFiles.length - 1})`
+                      : 'Model + config.json / data.yaml / classes.txt'}
+                  </span>
                 </div>
               </label>
 
               <input
                 ref={modelInputRef}
                 type="file"
-                accept=".pt,.onnx"
+                accept=".pt,.onnx,.pth,.safetensors"
                 style={{ display: 'none' }}
                 onChange={handleModelChange}
+              />
+              <input
+                ref={modelFolderInputRef}
+                type="file"
+                {...({ webkitdirectory: '', directory: '' } as any)}
+                style={{ display: 'none' }}
+                onChange={handleModelFolderChange}
               />
             </div>
 
@@ -1070,6 +1259,19 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 Plates Only
               </button>
             </div>
+
+            <label className="studio-field">
+              <span>Input Normalization</span>
+              <select
+                value={preprocessMode}
+                onChange={e => setPreprocessMode(e.target.value as typeof preprocessMode)}
+              >
+                <option value="auto">Auto (Detect Architecture)</option>
+                <option value="yolo">YOLO / TorchVision (0–1 RGB)</option>
+                <option value="imagenet">ImageNet Mean/Std (DETR / RF-DETR)</option>
+                <option value="raw_255">Raw 0–255 Pixels (YOLOX / TF)</option>
+              </select>
+            </label>
 
             <div className="test-section-title">
               <UploadCloud size={16} />
@@ -1217,7 +1419,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 <b className="text-blue">
                   {response?.model_name || (useSystemModel ? 'System best.pt' : modelFile?.name || 'Custom')}
                 </b>
-                <span>Active Model</span>
+                <span>{response?.architecture || 'Active Model'}</span>
               </div>
             </div>
 
@@ -1332,8 +1534,10 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 <Cpu size={48} className="test-empty-icon" />
                 <h3>Ready for Model Verification</h3>
                 <p>
-                  Select System <strong>best.pt</strong> or upload a custom <strong>.pt / .onnx</strong> model,
-                  choose your images, and click <strong>Run Detection</strong>.
+                  Select System <strong>best.pt</strong> or upload any{' '}
+                  <strong>.pt, .onnx, .pth, or .safetensors</strong> model or folder (YOLO, DETR,
+                  RF-DETR, RT-DETR, TorchVision, Apache/ONNX), choose images, and click{' '}
+                  <strong>Run Detection</strong>.
                 </p>
               </div>
             )}
@@ -1384,14 +1588,14 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 onClick={() => compareModelInputRef.current?.click()}
               >
                 <Plus size={15} />
-                <span>Add .pt / .onnx Model(s)</span>
+                <span>Add .pt / .onnx / .pth / .safetensors</span>
               </button>
 
               <input
                 ref={compareModelInputRef}
                 type="file"
                 multiple
-                accept=".pt,.onnx"
+                accept=".pt,.onnx,.pth,.safetensors"
                 style={{ display: 'none' }}
                 onChange={handleAddCompareModels}
               />
@@ -1413,6 +1617,19 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 Plates Only
               </button>
             </div>
+
+            <label className="studio-field">
+              <span>Input Normalization</span>
+              <select
+                value={comparePreprocessMode}
+                onChange={e => setComparePreprocessMode(e.target.value as typeof comparePreprocessMode)}
+              >
+                <option value="auto">Auto (Detect Architecture)</option>
+                <option value="yolo">YOLO / TorchVision (0–1 RGB)</option>
+                <option value="imagenet">ImageNet Mean/Std (DETR / RF-DETR)</option>
+                <option value="raw_255">Raw 0–255 Pixels (YOLOX / TF)</option>
+              </select>
+            </label>
 
             <div className="test-section-title">
               <UploadCloud size={16} />
@@ -1547,6 +1764,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                         <tr>
                           <th>Model</th>
                           <th>Format</th>
+                          <th>Architecture</th>
                           <th>Load Time</th>
                           <th>Avg Inference</th>
                           <th>Detections</th>
@@ -1570,6 +1788,7 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                               )}
                             </td>
                             <td>{m.format}</td>
+                            <td>{m.architecture || 'Detector'}</td>
                             <td>{m.load_time_ms} ms</td>
                             <td>{m.avg_inference_ms} ms/img</td>
                             <td>{m.total_detections}</td>
@@ -1672,9 +1891,8 @@ export default function ModelTestingPage({ onBack }: ModelTestingPageProps) {
                 <GitCompare size={48} className="test-empty-icon" />
                 <h3>Side-by-Side Model Comparison</h3>
                 <p>
-                  Add 2 or more <strong>.pt / .onnx</strong> models on the left, upload your test
-                  images, and compare detections, annotated bounding boxes, confidence accuracy, and
-                  inference speed side-by-side.
+                  Add 2 or more <strong>.pt, .onnx, .pth, or .safetensors</strong> models on the left,
+                  upload your test images, and compare detections across architectures side-by-side.
                 </p>
               </div>
             )}
