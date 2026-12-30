@@ -5,7 +5,6 @@ import {
   Award,
   BarChart3,
   CheckCircle2,
-  Cloud,
   Cpu,
   Download,
   FileSpreadsheet,
@@ -18,7 +17,6 @@ import {
   RefreshCw,
   Sliders,
   Sparkles,
-  UploadCloud,
 } from 'lucide-react'
 import { API_BASE } from '../../config/api'
 import { formatApiErrorMessage } from '../../utils/apiError'
@@ -76,8 +74,6 @@ interface HardwareInfo {
   cuda_available: boolean
   gpu_name: string | null
   cpu_count: number
-  cloud_supported?: boolean
-  kaggle_configured?: boolean
 }
 
 interface TrainingVersionRow {
@@ -225,7 +221,7 @@ interface VisualTestResponse {
 
 type EngineType = 'ultralytics' | 'apache_yolox'
 type TrainingMode = 'baseline' | 'incremental'
-type DeviceMode = 'cpu' | 'gpu' | 'cloud' | 'remote_cuda' | 'kaggle'
+type DeviceMode = 'cpu' | 'gpu' | 'remote_cuda'
 type StudioSubTab = 'train' | 'regression' | 'visual_test'
 
 type Props = {
@@ -401,20 +397,10 @@ export default function AdminTrainingPage({ onBack, onSessionExpired }: Props) {
   const [cudaHost, setCudaHost] = useState('192.168.1.151')
   const [cudaUsername, setCudaUsername] = useState('wiitronics')
   const [cudaPassword, setCudaPassword] = useState('')
-  const [kaggleUsername, setKaggleUsername] = useState('')
-  const [kaggleKey, setKaggleKey] = useState('')
   const [regressionSampleCount, setRegressionSampleCount] = useState(400)
   const [showDeviceConfirm, setShowDeviceConfirm] = useState(false)
   const [startingTrain, setStartingTrain] = useState(false)
   const [activeJob, setActiveJob] = useState<TrainingVersionRow | null>(null)
-
-  // Cloud import uploads keyed per version_id
-  const [uploadingCloudId, setUploadingCloudId] = useState<number | null>(null)
-  const [cloudBestFiles, setCloudBestFiles] = useState<Record<number, File | null>>({})
-  const [cloudLastFiles, setCloudLastFiles] = useState<Record<number, File | null>>({})
-  const [cloudLogFiles, setCloudLogFiles] = useState<Record<number, File | null>>({})
-  const [cloudMetricsFiles, setCloudMetricsFiles] = useState<Record<number, File | null>>({})
-  const [cloudOnnxFiles, setCloudOnnxFiles] = useState<Record<number, File | null>>({})
 
   // Regression benchmark & visual test controls
   const [selectedRegVersionIds, setSelectedRegVersionIds] = useState<number[]>([])
@@ -588,73 +574,18 @@ export default function AdminTrainingPage({ onBack, onSessionExpired }: Props) {
                   cuda_password: cudaPassword,
                 }
               : {}),
-            ...(deviceMode === 'kaggle'
-              ? {
-                  kaggle_username: kaggleUsername.trim() || undefined,
-                  kaggle_key: kaggleKey.trim() || undefined,
-                }
-              : {}),
           }),
         },
       )
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.detail || 'Could not start training.')
       setShowDeviceConfirm(false)
-
-      if (data.cloud_bundle_ready) {
-        setStatusMessage(
-          `Colab Drive package ready for ${data.version_tag}. Copy the Colab cell below, run on Colab GPU, then click Sync Results from Drive.`,
-        )
-      } else {
-        setStatusMessage(`Started ${data.version_tag} (${engineLabel(engineType)}) on ${deviceMode.toUpperCase()}...`)
-      }
+      setStatusMessage(`Started ${data.version_tag} (${engineLabel(engineType)}) on ${deviceMode.toUpperCase()}...`)
       await loadClassDetail(selectedClassName, false)
     } catch (err) {
       setError(formatApiErrorMessage(err, 'Could not launch training.'))
     } finally {
       setStartingTrain(false)
-    }
-  }
-
-  const handleImportCloudResults = async (versionId: number, versionTag: string) => {
-    if (!selectedClassName) return
-    const bestFile = cloudBestFiles[versionId]
-    if (!bestFile) {
-      setError(`Please select best.pt for ${versionTag} before importing.`)
-      return
-    }
-    setUploadingCloudId(versionId)
-    setError('')
-    setStatusMessage('')
-    const formData = new FormData()
-    formData.append('best_model', bestFile, bestFile.name)
-    if (cloudLastFiles[versionId]) {
-      formData.append('last_model', cloudLastFiles[versionId] as File, (cloudLastFiles[versionId] as File).name)
-    }
-    if (cloudLogFiles[versionId]) {
-      formData.append('train_log', cloudLogFiles[versionId] as File, (cloudLogFiles[versionId] as File).name)
-    }
-    if (cloudMetricsFiles[versionId]) {
-      formData.append('metrics_json', cloudMetricsFiles[versionId] as File, (cloudMetricsFiles[versionId] as File).name)
-    }
-    if (cloudOnnxFiles[versionId]) {
-      formData.append('onnx_model', cloudOnnxFiles[versionId] as File, (cloudOnnxFiles[versionId] as File).name)
-    }
-
-    try {
-      const res = await fetch(`${API_BASE}/admin/training/jobs/${versionId}/cloud-import`, {
-        method: 'POST',
-        credentials: 'include',
-        body: formData,
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.detail || 'Could not import cloud results.')
-      setStatusMessage(`${versionTag} cloud results evaluated, Excel benchmark generated & uploaded to Drive!`)
-      await loadClassDetail(selectedClassName, false)
-    } catch (err) {
-      setError(formatApiErrorMessage(err, 'Cloud result import failed.'))
-    } finally {
-      setUploadingCloudId(null)
     }
   }
 
@@ -724,11 +655,6 @@ export default function AdminTrainingPage({ onBack, onSessionExpired }: Props) {
     }
   }
 
-  const awaitingCloudVersions = useMemo(
-    () => (detail?.versions || []).filter(v => v.status === 'awaiting_cloud_upload'),
-    [detail],
-  )
-
   const effectiveDatasetCount = useMemo(() => {
     if (!detail) return 0
     if (trainingMode === 'incremental') {
@@ -791,7 +717,7 @@ export default function AdminTrainingPage({ onBack, onSessionExpired }: Props) {
             <div className="eyebrow">MODEL TRAINING & CTO REGRESSION</div>
             <h1>Annotation Classes Training Studio</h1>
             <p className="dashboard-subtitle">
-              Train versioned Ultralytics or Apache-2.0 YOLOX models per annotation class on CPU, GPU, or Cloud,
+              Train versioned Ultralytics or Apache-2.0 YOLOX models per annotation class on CPU, GPU, or Remote CUDA,
               compare baseline vs incremental runs, and export Drive Excel benchmarks.
             </p>
           </div>
@@ -1125,46 +1051,12 @@ export default function AdminTrainingPage({ onBack, onSessionExpired }: Props) {
                       <option value="gpu" disabled={!detail?.hardware.cuda_available}>
                         GPU ({detail?.hardware.cuda_available ? detail.hardware.gpu_name || 'CUDA' : 'Unavailable on Host'})
                       </option>
-                      <option value="kaggle">
-                        Kaggle Cloud GPU (1-Click Auto · Free 30 hrs/wk T4/P100)
-                      </option>
                       <option value="remote_cuda">
-                        Remote CUDA GPU (Jetson SSH + Drive gdown)
-                      </option>
-                      <option value="cloud">
-                        Colab Cloud (Drive Cell + Sync)
+                        Remote CUDA GPU (SSH / Tailscale + Drive gdown)
                       </option>
                     </select>
                   </div>
                 </div>
-
-                {deviceMode === 'kaggle' && (
-                  <div className="train-form-grid" style={{ marginBottom: 12 }}>
-                    <div className="train-field">
-                      <label>
-                        Kaggle Username{' '}
-                        {detail?.hardware.kaggle_configured && (
-                          <span style={{ color: '#10b981', fontWeight: 600 }}>(kaggle.json detected)</span>
-                        )}
-                      </label>
-                      <input
-                        type="text"
-                        placeholder={detail?.hardware.kaggle_configured ? 'Optional (using secrets/kaggle.json)' : 'Your Kaggle username'}
-                        value={kaggleUsername}
-                        onChange={e => setKaggleUsername(e.target.value)}
-                      />
-                    </div>
-                    <div className="train-field">
-                      <label>Kaggle API Key</label>
-                      <input
-                        type="password"
-                        placeholder={detail?.hardware.kaggle_configured ? 'Optional (using secrets/kaggle.json)' : 'Paste key from kaggle.json'}
-                        value={kaggleKey}
-                        onChange={e => setKaggleKey(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                )}
 
                 {deviceMode === 'remote_cuda' && (
                   <div className="train-form-grid" style={{ marginBottom: 12 }}>
@@ -1346,10 +1238,8 @@ export default function AdminTrainingPage({ onBack, onSessionExpired }: Props) {
                       }
                       onClick={() => setShowDeviceConfirm(true)}
                     >
-                      {deviceMode === 'cloud' ? <Cloud size={15} /> : <Play size={15} />}
-                      {deviceMode === 'cloud'
-                        ? `Prepare Cloud Package for ${nextVersionTag}`
-                        : `Review & Train ${nextVersionTag}`}
+                      <Play size={15} />
+                      {`Review & Train ${nextVersionTag}`}
                     </button>
                   </div>
                 ) : (
@@ -1374,11 +1264,7 @@ export default function AdminTrainingPage({ onBack, onSessionExpired }: Props) {
                         onClick={() => void handleConfirmAndStartTraining()}
                       >
                         <CheckCircle2 size={15} />
-                        {startingTrain
-                          ? 'Preparing...'
-                          : deviceMode === 'cloud'
-                            ? `Confirm & Build Cloud ZIP (${nextVersionTag})`
-                            : `Confirm & Start on ${deviceMode.toUpperCase()}`}
+                        {startingTrain ? 'Preparing...' : `Confirm & Start on ${deviceMode.toUpperCase()}`}
                       </button>
                       <button
                         type="button"
@@ -1466,181 +1352,6 @@ export default function AdminTrainingPage({ onBack, onSessionExpired }: Props) {
                   </div>
                 )
               })()}
-
-              {/* AWAITING CLOUD UPLOAD CARDS */}
-              {awaitingCloudVersions.length > 0 && (
-                <div className="train-panel-card">
-                  <div className="train-panel-header">
-                    <h3><Cloud size={16} /> Cloud Training Packages Awaiting Results ({awaitingCloudVersions.length})</h3>
-                  </div>
-                  {awaitingCloudVersions.map(cv => {
-                    const colabInstall =
-                      cv.engine_type === 'apache_yolox'
-                        ? '!pip install -q gdown loguru thop ninja tabulate psutil tqdm pycocotools onnx onnxruntime opencv-python-headless && pip install -q --no-deps --no-build-isolation git+https://github.com/Megvii-BaseDetection/YOLOX.git'
-                        : '!pip install -q gdown ultralytics onnx onnxsim opencv-python-headless'
-                    const colabSnippet = [
-                      colabInstall,
-                      cv.drive_script_file_id
-                        ? `!gdown ${cv.drive_script_file_id} -O train_cuda.py && gdown ${cv.drive_bundle_file_id} -O dataset_bundle.zip`
-                        : '# Drive IDs missing — download ZIP instead',
-                      '!python3 -c "import zipfile; zipfile.ZipFile(\'dataset_bundle.zip\').extractall(\'.\')"',
-                      '!python3 -u train_cuda.py 2>&1 | tee train.log',
-                      'from google.colab import drive; import os, shutil',
-                      "drive.mount('/content/drive')",
-                      `out_dir = '/content/drive/MyDrive/wiitronics_cloud_outputs/${cv.class_name}/${cv.version_tag}'`,
-                      'os.makedirs(out_dir, exist_ok=True)',
-                      "for f in ['best.pt','last.pt','best.onnx','metrics.json','train.log']:\n  if os.path.exists(f): shutil.copy2(f, os.path.join(out_dir, f))",
-                      "print('Saved outputs to Drive:', out_dir)",
-                    ].join('\n')
-                    return (
-                    <div key={cv.version_id} className="train-cloud-box">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                        <div>
-                          <strong>
-                            {cv.version_tag} · {engineLabel(cv.engine_type)} · {cv.model_variant} ({cv.total_images} images)
-                          </strong>
-                          <div style={{ fontSize: 12, color: 'var(--admin-muted)' }}>
-                            Paste &amp; run the cell below in Google Colab (T4 GPU), then click <strong>Sync Results from Drive</strong>.
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className="secondary-button"
-                            onClick={() => {
-                              void navigator.clipboard.writeText(colabSnippet)
-                              setStatusMessage(`Copied Colab cell for ${cv.version_tag}. Paste into Colab (T4 GPU) and run!`)
-                            }}
-                          >
-                            Copy Colab Cell
-                          </button>
-                          <button
-                            type="button"
-                            className="primary-button"
-                            disabled={uploadingCloudId === cv.version_id}
-                            onClick={async () => {
-                              setUploadingCloudId(cv.version_id)
-                              setError('')
-                              try {
-                                const r = await fetch(`${API_BASE}/admin/training/jobs/${cv.version_id}/cloud-sync`, {
-                                  method: 'POST',
-                                  credentials: 'include',
-                                })
-                                const d = await r.json().catch(() => ({}))
-                                if (!r.ok) throw new Error(d.detail || 'Could not sync from Drive.')
-                                setStatusMessage(`Synced & finalized ${cv.version_tag} from Google Drive!`)
-                                await loadClassDetail(selectedClassName, true)
-                              } catch (err) {
-                                setError(formatApiErrorMessage(err, 'Drive sync failed.'))
-                              } finally {
-                                setUploadingCloudId(null)
-                              }
-                            }}
-                          >
-                            <RefreshCw size={14} /> {uploadingCloudId === cv.version_id ? 'Syncing...' : 'Sync Results from Drive'}
-                          </button>
-                          <a
-                            className="secondary-button"
-                            href={`${API_BASE}/admin/training/jobs/${cv.version_id}/cloud-bundle`}
-                          >
-                            <Download size={14} /> ZIP
-                          </a>
-                        </div>
-                      </div>
-
-                      {cv.drive_script_file_id && (
-                        <pre
-                          style={{
-                            background: '#0b1220',
-                            color: '#e2e8f0',
-                            padding: '10px 12px',
-                            borderRadius: 8,
-                            fontSize: 11.5,
-                            overflowX: 'auto',
-                            marginTop: 10,
-                            marginBottom: 10,
-                            whiteSpace: 'pre-wrap',
-                          }}
-                        >
-                          {colabSnippet}
-                        </pre>
-                      )}
-
-                      <div className="train-cloud-grid">
-                        <label className="train-field">
-                          <span>best.pt (Required)</span>
-                          <input
-                            type="file"
-                            accept=".pt,.pth"
-                            onChange={e =>
-                              setCloudBestFiles(prev => ({ ...prev, [cv.version_id]: e.target.files?.[0] ?? null }))
-                            }
-                          />
-                        </label>
-                        <label className="train-field">
-                          <span>last.pt (Optional)</span>
-                          <input
-                            type="file"
-                            accept=".pt,.pth"
-                            onChange={e =>
-                              setCloudLastFiles(prev => ({ ...prev, [cv.version_id]: e.target.files?.[0] ?? null }))
-                            }
-                          />
-                        </label>
-                        <label className="train-field">
-                          <span>train.log (Optional)</span>
-                          <input
-                            type="file"
-                            accept=".log,.txt"
-                            onChange={e =>
-                              setCloudLogFiles(prev => ({ ...prev, [cv.version_id]: e.target.files?.[0] ?? null }))
-                            }
-                          />
-                        </label>
-                        <label className="train-field">
-                          <span>metrics.json (Optional)</span>
-                          <input
-                            type="file"
-                            accept=".json"
-                            onChange={e =>
-                              setCloudMetricsFiles(prev => ({ ...prev, [cv.version_id]: e.target.files?.[0] ?? null }))
-                            }
-                          />
-                        </label>
-                        <label className="train-field">
-                          <span>best.onnx (Optional)</span>
-                          <input
-                            type="file"
-                            accept=".onnx"
-                            onChange={e =>
-                              setCloudOnnxFiles(prev => ({ ...prev, [cv.version_id]: e.target.files?.[0] ?? null }))
-                            }
-                          />
-                        </label>
-                      </div>
-
-                      <div>
-                        <button
-                          type="button"
-                          className="primary-button"
-                          disabled={uploadingCloudId === cv.version_id || !cloudBestFiles[cv.version_id]}
-                          onClick={() => void handleImportCloudResults(cv.version_id, cv.version_tag)}
-                        >
-                          {uploadingCloudId === cv.version_id ? (
-                            <Loader2 size={15} className="train-spin" />
-                          ) : (
-                            <UploadCloud size={15} />
-                          )}
-                          {uploadingCloudId === cv.version_id
-                            ? 'Evaluating & Uploading to Drive...'
-                            : `Import Cloud Results for ${cv.version_tag}`}
-                        </button>
-                      </div>
-                    </div>
-                    )
-                  })}
-                </div>
-              )}
 
               {/* MODEL VERSION PERFORMANCE TIMELINE GRAPH */}
               <div className="train-panel-card">

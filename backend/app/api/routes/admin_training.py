@@ -8,11 +8,9 @@ from pydantic import BaseModel, Field
 from app.api.routes.admin import require_admin
 from app.services.training_service import (
     get_class_training_detail,
-    get_cloud_bundle_file,
     get_hardware_info,
     get_training_job_status,
     get_version_artifact,
-    import_cloud_training_results,
     list_training_classes,
     reconnect_remote_cuda_job,
     restart_training_job_from_last,
@@ -20,7 +18,6 @@ from app.services.training_service import (
     run_regression_visual_test,
     start_training_job,
     stop_training_job,
-    sync_cloud_results_from_drive,
 )
 
 logger = logging.getLogger(__name__)
@@ -50,8 +47,6 @@ class StartTrainingRequest(BaseModel):
     cuda_host: Optional[str] = None
     cuda_username: Optional[str] = None
     cuda_password: Optional[str] = None
-    kaggle_username: Optional[str] = None
-    kaggle_key: Optional[str] = None
 
 
 class ReconnectCudaRequest(BaseModel):
@@ -119,8 +114,6 @@ def admin_start_training(
             cuda_host=payload.cuda_host,
             cuda_username=payload.cuda_username,
             cuda_password=payload.cuda_password,
-            kaggle_username=payload.kaggle_username,
-            kaggle_key=payload.kaggle_key,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -147,8 +140,6 @@ def admin_reconnect_cuda_job(version_id: int, payload: ReconnectCudaRequest, req
             cuda_host=payload.cuda_host,
             cuda_username=payload.cuda_username,
             cuda_password=payload.cuda_password,
-            kaggle_username=payload.kaggle_username,
-            kaggle_key=payload.kaggle_key,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -181,79 +172,9 @@ def admin_restart_cuda_job(version_id: int, payload: ReconnectCudaRequest, reque
             cuda_host=payload.cuda_host,
             cuda_username=payload.cuda_username,
             cuda_password=payload.cuda_password,
-            kaggle_username=payload.kaggle_username,
-            kaggle_key=payload.kaggle_key,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.get("/jobs/{version_id}/cloud-bundle")
-def admin_download_cloud_bundle(version_id: int, request: Request):
-    require_admin(request)
-    try:
-        data, filename, media_type = get_cloud_bundle_file(version_id)
-        return Response(
-            content=data,
-            media_type=media_type,
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
-                "Access-Control-Expose-Headers": "Content-Disposition",
-            },
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Failed to serve cloud bundle for version %s", version_id)
-        raise HTTPException(status_code=500, detail=f"Cloud bundle download failed: {exc}") from exc
-
-
-@router.post("/jobs/{version_id}/cloud-import")
-async def admin_import_cloud_results(
-    version_id: int,
-    request: Request,
-    best_model: UploadFile = File(...),
-    last_model: Optional[UploadFile] = File(default=None),
-    train_log: Optional[UploadFile] = File(default=None),
-    metrics_json: Optional[UploadFile] = File(default=None),
-    onnx_model: Optional[UploadFile] = File(default=None),
-):
-    require_admin(request)
-    best_bytes = await best_model.read()
-    if not best_bytes:
-        raise HTTPException(status_code=400, detail="Uploaded best.pt file is empty.")
-
-    last_bytes = await last_model.read() if last_model and last_model.filename else None
-    log_bytes = await train_log.read() if train_log and train_log.filename else None
-    metrics_bytes = await metrics_json.read() if metrics_json and metrics_json.filename else None
-    onnx_bytes = await onnx_model.read() if onnx_model and onnx_model.filename else None
-
-    try:
-        return import_cloud_training_results(
-            version_id=version_id,
-            best_model_bytes=best_bytes,
-            last_model_bytes=last_bytes,
-            train_log_bytes=log_bytes,
-            metrics_json_bytes=metrics_bytes,
-            onnx_bytes=onnx_bytes,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Failed to import cloud results for version %s", version_id)
-        raise HTTPException(status_code=500, detail=f"Cloud import failed: {exc}") from exc
-
-
-@router.post("/jobs/{version_id}/cloud-sync")
-def admin_sync_cloud_results_from_drive(version_id: int, request: Request):
-    require_admin(request)
-    try:
-        return sync_cloud_results_from_drive(version_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:
-        logger.exception("Failed to sync cloud results from Drive for version %s", version_id)
-        raise HTTPException(status_code=500, detail=f"Drive sync failed: {exc}") from exc
 
 
 @router.post("/classes/{class_name}/regression/run")

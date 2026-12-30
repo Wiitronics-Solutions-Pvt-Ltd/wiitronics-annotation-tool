@@ -38,11 +38,6 @@ from app.services.trainers.apache_yolox_trainer import (
     train_yolox_gpu,
 )
 from app.services.trainers.excel_reporter import build_benchmark_excel_bytes
-from app.services.trainers.kaggle_trainer import (
-    has_kaggle_credentials,
-    resolve_kaggle_credentials,
-    run_kaggle_cloud_training,
-)
 from app.services.trainers.remote_cuda_trainer import (
     build_remote_cuda_dataset_zip,
     launch_remote_cuda_nohup,
@@ -76,7 +71,7 @@ _active_training_lock = threading.Lock()
 
 ALLOWED_ENGINES = {"ultralytics", "apache_yolox"}
 ALLOWED_TRAINING_MODES = {"baseline", "incremental"}
-ALLOWED_DEVICES = {"cpu", "gpu", "cloud", "remote_cuda", "kaggle"}
+ALLOWED_DEVICES = {"cpu", "gpu", "remote_cuda"}
 ALLOWED_PRECISIONS = {"fp32", "fp16"}
 ALLOWED_OUTPUT_FORMATS = {"pt", "onnx", "both"}
 ALLOWED_COLOR_MODES = {"rgb", "grayscale"}
@@ -198,7 +193,7 @@ def recover_interrupted_training_jobs() -> None:
 
 
 def get_hardware_info() -> dict[str, Any]:
-    """Return host PyTorch CPU/GPU/Cloud capability details."""
+    """Return host PyTorch CPU/GPU capability details."""
     cuda_ok = bool(torch.cuda.is_available())
     gpu_name = None
     if cuda_ok:
@@ -211,8 +206,6 @@ def get_hardware_info() -> dict[str, Any]:
         "cuda_available": cuda_ok,
         "gpu_name": gpu_name,
         "cpu_count": os.cpu_count() or 1,
-        "cloud_supported": True,
-        "kaggle_configured": has_kaggle_credentials(),
     }
 
 
@@ -1354,8 +1347,6 @@ def _run_training_worker(
     cuda_host: str | None = None,
     cuda_username: str | None = None,
     cuda_password: str | None = None,
-    kaggle_username: str | None = None,
-    kaggle_key: str | None = None,
 ) -> None:
     """Background worker dispatching CPU/GPU/Remote-CUDA training to Ultralytics or Apache-2.0 YOLOX."""
     run_dir = STORAGE_ROOT / class_name / version_tag
@@ -1407,43 +1398,7 @@ def _run_training_worker(
         def _progress_cb(pct: int, msg: str) -> None:
             _update_version_row(version_id, {"progress_pct": pct, "status_message": msg[:500]})
 
-        if device_mode == "kaggle":
-            _progress_cb(15, "Preparing dataset bundle & train_cuda.py for Kaggle Cloud GPU...")
-            _append_live_log(version_id, "Bundling dataset & train_cuda.py for Kaggle Cloud GPU...")
-            zip_path, script_path = build_remote_cuda_dataset_zip(
-                run_dir=run_dir,
-                class_name=class_name,
-                version_tag=version_tag,
-                engine_type=engine_type,
-                training_mode=training_mode,
-                model_variant=model_variant,
-                precision_mode=precision_mode,
-                output_format=output_format,
-                color_mode=color_mode,
-                epochs=epochs,
-                imgsz=imgsz,
-                class_names=class_names,
-                splits=splits,
-                resume_weights_path=resume_weights_path,
-                resume_from_last=resume_from_last,
-            )
-            ku, kk = resolve_kaggle_credentials(kaggle_username, kaggle_key)
-            result = run_kaggle_cloud_training(
-                kaggle_username=ku,
-                kaggle_key=kk,
-                class_name=class_name,
-                version_tag=version_tag,
-                engine_type=engine_type,
-                zip_path=zip_path,
-                script_path=script_path,
-                run_dir=run_dir,
-                progress_cb=_progress_cb,
-                log_cb=lambda m: _append_live_log(version_id, m),
-            )
-            if engine_type == "ultralytics":
-                _write_yolo_split_dir(dataset_dir, splits, ordered_classes)
-            eval_device_arg = "cpu"
-        elif device_mode == "remote_cuda":
+        if device_mode == "remote_cuda":
             _progress_cb(15, "Bundling dataset & config.json for Remote CUDA...")
             _append_live_log(version_id, "Bundling dataset & creating config.json + train_cuda.py...")
             zip_path, script_path = build_remote_cuda_dataset_zip(
@@ -1642,10 +1597,8 @@ def start_training_job(
     cuda_host: str | None = None,
     cuda_username: str | None = None,
     cuda_password: str | None = None,
-    kaggle_username: str | None = None,
-    kaggle_key: str | None = None,
 ) -> dict[str, Any]:
-    """Validate training configuration, handle baseline vs fine-tuning & CPU/GPU/Cloud/Remote-CUDA dispatch."""
+    """Validate training configuration, handle baseline vs fine-tuning & CPU/GPU/Remote-CUDA dispatch."""
     norm_class = _normalize_class_key(class_name)
     engine_norm = (engine_type or "ultralytics").strip().lower()
     mode_norm = (training_mode or "baseline").strip().lower()
@@ -1660,9 +1613,7 @@ def start_training_job(
     if mode_norm not in ALLOWED_TRAINING_MODES:
         raise ValueError(f"Unsupported training_mode '{training_mode}'. Choose 'baseline' or 'incremental'.")
     if device_norm not in ALLOWED_DEVICES:
-        raise ValueError("Compute device must be 'cpu', 'gpu', 'cloud', 'remote_cuda', or 'kaggle'.")
-    if device_norm == "kaggle":
-        resolve_kaggle_credentials(kaggle_username, kaggle_key)
+        raise ValueError("Compute device must be 'cpu', 'gpu', or 'remote_cuda'.")
     if out_fmt_norm not in ALLOWED_OUTPUT_FORMATS:
         raise ValueError("Output format must be 'pt', 'onnx', or 'both'.")
     if color_norm not in ALLOWED_COLOR_MODES:
@@ -1679,9 +1630,9 @@ def start_training_job(
     if train_pct + val_pct + test_pct != 100:
         raise ValueError("Train + Validation + Test split percentages must equal 100%.")
     if not device_confirmed:
-        raise ValueError("Please explicitly confirm your CPU, GPU, or Cloud selection before training.")
+        raise ValueError("Please explicitly confirm your CPU, GPU, or Remote CUDA selection before training.")
     if device_norm == "gpu" and not torch.cuda.is_available():
-        raise ValueError("CUDA GPU was selected, but no GPU is available on this host. Switch to CPU or Cloud.")
+        raise ValueError("CUDA GPU was selected, but no GPU is available on this host. Switch to CPU or Remote CUDA.")
 
     with engine.connect() as conn:
         running = (
@@ -1790,140 +1741,6 @@ def start_training_job(
     cumulative_count = len(seen_drive_ids | active_ids) if mode_norm == "incremental" else len(active_pairs)
     new_count = len(new_pairs)
 
-    if device_norm == "cloud":
-        run_dir = STORAGE_ROOT / norm_class / version_tag
-        run_dir.mkdir(parents=True, exist_ok=True)
-        service = get_drive_service()
-        cached_pairs = _download_paired_dataset_to_cache(service, norm_class, active_pairs)
-        splits = _split_dataset_grouped(cached_pairs, train_pct, val_pct, test_pct, seed=42 + next_num)
-        ordered_classes = sorted(class_schema, key=lambda x: int(x["class_index"]))
-        class_names = [str(c["class_name"]) for c in ordered_classes]
-        _write_yolo_split_dir(run_dir / "dataset", splits, ordered_classes)
-        zip_path, script_path = build_remote_cuda_dataset_zip(
-            run_dir=run_dir,
-            class_name=norm_class,
-            version_tag=version_tag,
-            engine_type=engine_norm,
-            training_mode=mode_norm,
-            model_variant=variant_norm,
-            precision_mode=prec_norm,
-            output_format=out_fmt_norm,
-            color_mode=color_norm,
-            epochs=epochs,
-            imgsz=imgsz,
-            class_names=class_names,
-            splits=splits,
-            resume_weights_path=resume_weights_path,
-            resume_from_last=bool(resume_from_last),
-        )
-        ver_folder_id, _ = create_trained_model_version_folder(service, norm_class, version_tag)
-        bundle_drive_id = upsert_bytes(
-            service,
-            zip_path.name,
-            zip_path.read_bytes(),
-            ver_folder_id,
-            "application/zip",
-        )
-        script_drive_id = upsert_bytes(
-            service,
-            script_path.name,
-            script_path.read_bytes(),
-            ver_folder_id,
-            "text/x-python",
-        )
-        make_drive_file_public_readonly(service, bundle_drive_id)
-        make_drive_file_public_readonly(service, script_drive_id)
-
-        cloud_log = (
-            f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Prepared Colab Drive package for {version_tag} ({norm_class})\n"
-            f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Config | Engine={engine_norm} | Strategy={'Fine Tuning' if mode_norm=='incremental' else 'Baseline'} | "
-            f"Arch={variant_norm} | Epochs={epochs} | ImgSz={imgsz} | Precision={prec_norm.upper()} | Color={color_norm} | Output={out_fmt_norm}\n"
-            f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Uploaded to Drive | script={script_drive_id} | bundle={bundle_drive_id}\n"
-            f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] Run the Colab snippet in the UI below, then click 'Sync Results from Drive'."
-        )
-        manifest_compact = [
-            {"drive_file_id": p["drive_file_id"], "filename": p["filename"]}
-            for p in cached_pairs
-        ]
-        with engine.begin() as conn:
-            res = conn.execute(
-                text(
-                    """
-                    INSERT INTO admin_training_version_table (
-                        class_name, version_number, version_tag,
-                        engine_type, training_mode, parent_version_id,
-                        project_ids_json, classes_json,
-                        total_images, new_images_count, cumulative_images,
-                        train_count, val_count, test_count,
-                        train_pct, val_pct, test_pct, epochs, imgsz,
-                        model_variant, precision_mode, output_format, color_mode, device_mode,
-                        regression_sample_count,
-                        status, progress_pct, status_message, live_log,
-                        cloud_bundle_path, drive_bundle_file_id, drive_script_file_id,
-                        image_manifest_json, created_by_admin_id
-                    ) VALUES (
-                        :class_name, :version_number, :version_tag,
-                        :engine_type, :training_mode, :parent_version_id,
-                        :project_ids_json, :classes_json,
-                        :total_images, :new_images_count, :cumulative_images,
-                        :train_count, :val_count, :test_count,
-                        :train_pct, :val_pct, :test_pct, :epochs, :imgsz,
-                        :model_variant, :precision_mode, :output_format, :color_mode, 'cloud',
-                        :regression_sample_count,
-                        'awaiting_cloud_upload', 50,
-                        'Bundle & train_cuda.py uploaded to Drive. Run the Colab cell and click Sync Results from Drive.',
-                        :live_log,
-                        :cloud_bundle_path, :drive_bundle_file_id, :drive_script_file_id,
-                        :image_manifest_json, :created_by_admin_id
-                    )
-                    """
-                ),
-                {
-                    "class_name": norm_class,
-                    "version_number": next_num,
-                    "version_tag": version_tag,
-                    "engine_type": engine_norm,
-                    "training_mode": mode_norm,
-                    "parent_version_id": parent_version_id,
-                    "project_ids_json": json.dumps(project_ids),
-                    "classes_json": json.dumps(ordered_classes),
-                    "total_images": len(cached_pairs),
-                    "new_images_count": new_count,
-                    "cumulative_images": cumulative_count,
-                    "train_count": len(splits["train"]),
-                    "val_count": len(splits["val"]),
-                    "test_count": len(splits["test"]),
-                    "train_pct": train_pct,
-                    "val_pct": val_pct,
-                    "test_pct": test_pct,
-                    "epochs": epochs,
-                    "imgsz": imgsz,
-                    "model_variant": variant_norm,
-                    "precision_mode": prec_norm,
-                    "output_format": out_fmt_norm,
-                    "color_mode": color_norm,
-                    "regression_sample_count": regression_sample_count,
-                    "live_log": cloud_log,
-                    "cloud_bundle_path": str(zip_path),
-                    "drive_bundle_file_id": bundle_drive_id,
-                    "drive_script_file_id": script_drive_id,
-                    "image_manifest_json": json.dumps(manifest_compact),
-                    "created_by_admin_id": admin_id,
-                },
-            )
-            version_id = int(res.lastrowid)
-
-        return {
-            "version_id": version_id,
-            "version_number": next_num,
-            "version_tag": version_tag,
-            "class_name": norm_class,
-            "status": "awaiting_cloud_upload",
-            "cloud_bundle_ready": True,
-            "drive_bundle_file_id": bundle_drive_id,
-            "drive_script_file_id": script_drive_id,
-        }
-
     with engine.begin() as conn:
         res = conn.execute(
             text(
@@ -2010,8 +1827,6 @@ def start_training_job(
             resolved_cuda_host or None,
             resolved_cuda_user or None,
             resolved_cuda_pass or None,
-            (kaggle_username or "").strip() or None,
-            (kaggle_key or "").strip() or None,
         ),
         daemon=True,
     )
@@ -2023,220 +1838,7 @@ def start_training_job(
         "version_tag": version_tag,
         "class_name": norm_class,
         "status": "queued",
-        "cloud_bundle_ready": False,
     }
-
-
-def get_cloud_bundle_file(version_id: int) -> tuple[bytes, str, str]:
-    """Return prepared cloud training .zip bytes for a cloud job."""
-    with engine.connect() as conn:
-        row = conn.execute(
-            text("SELECT class_name, version_tag, cloud_bundle_path FROM admin_training_version_table WHERE version_id = :vid"),
-            {"vid": version_id},
-        ).mappings().first()
-    if not row or not row.get("cloud_bundle_path"):
-        raise ValueError("Cloud training bundle not found.")
-    bundle_p = Path(row["cloud_bundle_path"])
-    if not bundle_p.is_file():
-        raise ValueError("Cloud bundle zip no longer exists on disk.")
-    return bundle_p.read_bytes(), bundle_p.name, "application/zip"
-
-
-def import_cloud_training_results(
-    version_id: int,
-    best_model_bytes: bytes,
-    last_model_bytes: bytes | None = None,
-    train_log_bytes: bytes | None = None,
-    metrics_json_bytes: bytes | None = None,
-    onnx_bytes: bytes | None = None,
-) -> dict[str, Any]:
-    """Evaluate uploaded cloud training artifacts, generate Excel & Drive upload, and mark version completed."""
-    with engine.connect() as conn:
-        row = conn.execute(
-            text("SELECT * FROM admin_training_version_table WHERE version_id = :vid"),
-            {"vid": version_id},
-        ).mappings().first()
-    if not row:
-        raise ValueError("Training version not found.")
-    vrow = dict(row)
-    if vrow.get("device_mode") != "cloud":
-        raise ValueError("Only 'cloud' training versions support cloud result import.")
-
-    class_name = str(vrow["class_name"])
-    version_number = int(vrow["version_number"])
-    version_tag = str(vrow["version_tag"])
-    engine_type = str(vrow.get("engine_type") or "ultralytics")
-    training_mode = str(vrow.get("training_mode") or "baseline")
-    model_variant = str(vrow.get("model_variant") or "medium")
-    imgsz = int(vrow.get("imgsz") or 640)
-    class_schema = _parse_project_classes_json(vrow.get("classes_json"), class_name)
-    class_names = [str(c["class_name"]) for c in class_schema]
-
-    run_dir = STORAGE_ROOT / class_name / version_tag
-    run_dir.mkdir(parents=True, exist_ok=True)
-    best_pt_path = run_dir / "best.pt"
-    best_pt_path.write_bytes(best_model_bytes)
-
-    last_pt_path: Path | None = None
-    if last_model_bytes:
-        last_pt_path = run_dir / "last.pt"
-        last_pt_path.write_bytes(last_model_bytes)
-
-    log_path = run_dir / "train.log"
-    if train_log_bytes:
-        log_path.write_bytes(train_log_bytes)
-    else:
-        log_path.write_text(f"Cloud training results imported at {datetime.now(timezone.utc).isoformat()}\n", encoding="utf-8")
-
-    onnx_path: Path | None = None
-    if onnx_bytes:
-        onnx_path = run_dir / "best.onnx"
-        onnx_path.write_bytes(onnx_bytes)
-
-    service = get_drive_service()
-    drive_info = _inspect_final_drive_folder(class_name)
-    all_pairs = drive_info.get("pairs", [])
-    seen_ids = _collect_seen_drive_ids(class_name, before_version_number=version_number)
-
-    manifest_raw = vrow.get("image_manifest_json")
-    manifest_ids: set[str] = set()
-    if manifest_raw:
-        try:
-            manifest_ids = {str(x["drive_file_id"]) for x in json.loads(manifest_raw) if x.get("drive_file_id")}
-        except Exception as exc:
-            logger.debug("Could not parse cloud manifest JSON: %s", exc)
-    active_pairs = [p for p in all_pairs if str(p["drive_file_id"]) in manifest_ids] if manifest_ids else all_pairs
-
-    # Evaluate uploaded best.pt on local val/test split or fallback to uploaded metrics.json
-    metrics = {"accuracy": 0.0, "precision_score": 0.0, "recall_score": 0.0, "map50": 0.0, "map50_95": 0.0}
-    latency_ms = 0.0
-    if metrics_json_bytes:
-        try:
-            parsed_m = json.loads(metrics_json_bytes.decode("utf-8"))
-            for k in ("accuracy", "precision_score", "recall_score", "map50", "map50_95"):
-                if parsed_m.get(k) is not None:
-                    metrics[k] = round(float(parsed_m[k]), 2)
-            if parsed_m.get("latency_ms") is not None:
-                latency_ms = round(float(parsed_m["latency_ms"]), 2)
-        except Exception as exc:
-            logger.warning("Could not parse uploaded cloud metrics.json: %s", exc)
-
-    cached_pairs = _download_paired_dataset_to_cache(service, class_name, active_pairs) if active_pairs else []
-    eval_device_arg = "0" if torch.cuda.is_available() else "cpu"
-    if cached_pairs:
-        try:
-            if engine_type == "apache_yolox":
-                eval_res = evaluate_yolox_on_pairs(str(best_pt_path), cached_pairs[:50], class_names, model_variant, imgsz)
-                metrics = eval_res["metrics"]
-                latency_ms = eval_res["latency_ms"]
-            else:
-                eval_yaml = run_dir / "dataset" / "data.yaml"
-                if eval_yaml.is_file():
-                    ymodel = YOLO(str(best_pt_path))
-                    vres = ymodel.val(data=str(eval_yaml), split="val", imgsz=imgsz, device=eval_device_arg, workers=0, plots=False, verbose=False)
-                    metrics = extract_ultralytics_val_metrics(vres)
-                    latency_ms = measure_ultralytics_latency(
-                        str(best_pt_path),
-                        [p["local_image_path"] for p in cached_pairs[:20]],
-                        imgsz,
-                        eval_device_arg,
-                    )
-        except Exception as eval_exc:
-            logger.warning("Local post-import evaluation fell back to cloud metrics for %s: %s", version_tag, eval_exc)
-
-    cumulative_ids = seen_ids | {str(p["drive_file_id"]) for p in active_pairs}
-    all_by_id = {str(p["drive_file_id"]): p for p in all_pairs}
-    cumulative_manifest = [all_by_id.get(fid, {"drive_file_id": fid, "filename": fid}) for fid in sorted(cumulative_ids)]
-
-    parent_tag = None
-    if vrow.get("parent_version_id"):
-        with engine.connect() as conn:
-            pt = conn.execute(
-                text("SELECT version_tag FROM admin_training_version_table WHERE version_id = :pid"),
-                {"pid": int(vrow["parent_version_id"])},
-            ).scalar()
-            if pt:
-                parent_tag = str(pt)
-
-    return _finalize_completed_version(
-        service=service,
-        version_id=version_id,
-        class_name=class_name,
-        version_number=version_number,
-        version_tag=version_tag,
-        engine_type=engine_type,
-        training_mode=training_mode,
-        parent_version_tag=parent_tag,
-        model_variant=model_variant,
-        precision_mode=str(vrow.get("precision_mode") or "fp32"),
-        device_mode="cloud",
-        epochs=int(vrow.get("epochs") or 25),
-        imgsz=imgsz,
-        class_schema=class_schema,
-        sample_source_pairs=cached_pairs,
-        cumulative_manifest_pairs=cumulative_manifest,
-        train_count=int(vrow.get("train_count") or 0),
-        val_count=int(vrow.get("val_count") or 0),
-        test_count=int(vrow.get("test_count") or 0),
-        total_images_trained=int(vrow.get("total_images") or len(cached_pairs)),
-        new_images_count=int(vrow.get("new_images_count") or len(cached_pairs)),
-        cumulative_images=len(cumulative_ids),
-        regression_sample_count=int(vrow.get("regression_sample_count") or 0),
-        run_dir=run_dir,
-        best_pt_path=best_pt_path,
-        last_pt_path=last_pt_path,
-        log_path=log_path,
-        onnx_path=onnx_path,
-        metrics=metrics,
-        latency_ms=latency_ms,
-        epoch_history=[],
-        eval_device_arg=eval_device_arg,
-    )
-
-
-def sync_cloud_results_from_drive(version_id: int) -> dict[str, Any]:
-    """Read trained Colab outputs directly from MyDrive/wiitronics_cloud_outputs/<class>/<version>/ and finalize."""
-    with engine.connect() as conn:
-        vrow = conn.execute(
-            text("SELECT * FROM admin_training_version_table WHERE version_id = :vid"),
-            {"vid": version_id},
-        ).mappings().first()
-    if not vrow:
-        raise ValueError("Cloud training job not found.")
-
-    class_name = str(vrow["class_name"])
-    version_tag = str(vrow["version_tag"])
-    service = get_drive_service()
-
-    root_out_id = find_or_create_folder(service, "wiitronics_cloud_outputs", "root")
-    class_out_id = find_or_create_folder(service, class_name, root_out_id)
-    ver_out_id = find_or_create_folder(service, version_tag, class_out_id)
-    files = list_folder_files(service, ver_out_id)
-    by_name = {str(f["name"]).lower(): str(f["id"]) for f in files}
-
-    if "best.pt" not in by_name:
-        raise ValueError(
-            f"best.pt not found in Google Drive folder 'MyDrive/wiitronics_cloud_outputs/{class_name}/{version_tag}/'. "
-            "Make sure the Colab cell finished running and saved outputs to Drive."
-        )
-
-    best_bytes = download_drive_file_bytes(service, by_name["best.pt"])
-    last_bytes = download_drive_file_bytes(service, by_name["last.pt"]) if "last.pt" in by_name else None
-    log_bytes = download_drive_file_bytes(service, by_name["train.log"]) if "train.log" in by_name else None
-    metrics_bytes = download_drive_file_bytes(service, by_name["metrics.json"]) if "metrics.json" in by_name else None
-    onnx_bytes = download_drive_file_bytes(service, by_name["best.onnx"]) if "best.onnx" in by_name else None
-
-    if log_bytes:
-        _sync_remote_live_log(version_id, str(vrow.get("live_log") or ""), log_bytes.decode("utf-8", errors="replace"))
-
-    return import_cloud_training_results(
-        version_id=version_id,
-        best_model_bytes=best_bytes,
-        last_model_bytes=last_bytes,
-        train_log_bytes=log_bytes,
-        metrics_json_bytes=metrics_bytes,
-        onnx_bytes=onnx_bytes,
-    )
 
 
 def get_training_job_status(version_id: int) -> dict[str, Any]:
@@ -2351,8 +1953,6 @@ def stop_training_job(
     cuda_host: str | None = None,
     cuda_username: str | None = None,
     cuda_password: str | None = None,
-    kaggle_username: str | None = None,
-    kaggle_key: str | None = None,
 ) -> dict[str, Any]:
     """Stop an active training job (including detached Remote CUDA process on Jetson)."""
     with engine.connect() as conn:
