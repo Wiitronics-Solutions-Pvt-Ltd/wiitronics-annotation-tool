@@ -797,7 +797,7 @@ async def admin_create_project_with_dataset(
                             "class_index": c_idx,
                         })
         except Exception as parse_err:
-            logger.warning("Could not parse project_classes in move-to-final for project %s: %s", project_id, parse_err)
+            logger.warning("Could not parse project_classes while creating project %s: %s", project_name, parse_err)
     if not parsed_classes:
         parsed_classes = [{
             "class_id": 0,
@@ -822,6 +822,11 @@ async def admin_create_project_with_dataset(
     dataset_code = None
 
     try:
+        try:
+            service = get_drive_service()
+        except RuntimeError as drive_err:
+            raise HTTPException(status_code=502, detail=str(drive_err)) from drive_err
+
         with engine.begin() as connection:
             result = connection.execute(text("""
                 INSERT INTO admin_project_table
@@ -845,12 +850,11 @@ async def admin_create_project_with_dataset(
                 WHERE admin_project_id = :project_id
             """), {"code": project_code, "project_id": project_id})
 
-        service = get_drive_service()
         project_folder_id, project_folder_name = create_admin_project_drive_folder(
-    project_id,
-    project_name,
-    class_name,
-)
+            project_id,
+            project_name,
+            class_name,
+        )
         images_folder_id, _labels_folder_id = create_project_dataset_folders(service, project_folder_id)
 
         for relative_name, content in prepared:
@@ -921,6 +925,7 @@ def admin_list_projects(request: Request):
         rows = connection.execute(text("""
             SELECT p.admin_project_id AS project_id, p.project_code,
                    p.project_name, p.project_type, p.class_type,
+                   p.total_images, p.project_classes,
                    p.created_at, p.status,
                    d.admin_dataset_id AS dataset_id, d.dataset_code,
                    d.dataset_name, d.upload_type AS dataset_upload_type,
@@ -928,7 +933,12 @@ def admin_list_projects(request: Request):
                    d.original_filename AS dataset_original_filename,
                    d.file_count, d.storage_bytes,
                    d.status AS dataset_table_status,
-                   CASE WHEN d.status = 'ready' THEN 'ready' ELSE d.status END AS dataset_status
+                   CASE WHEN d.status = 'ready' THEN 'ready' ELSE d.status END AS dataset_status,
+                   (
+                       SELECT COUNT(DISTINCT ia.image_id)
+                       FROM admin_image_annotation_table ia
+                       WHERE ia.admin_project_id = p.admin_project_id
+                   ) AS annotated_images_count
             FROM admin_project_table p
             LEFT JOIN admin_dataset_table d ON d.admin_project_id = p.admin_project_id
             ORDER BY p.created_at DESC
@@ -2089,8 +2099,8 @@ async def admin_move_to_final(
     from PIL import Image
     from io import BytesIO
     from pathlib import Path
-    from app.services.drive_storage import safe_name, upload_bytes
-    from app.services.annotation_storage import get_project_image, save_yolo_label, _find_file_in_folder
+    from app.services.drive_storage import list_folder_files, safe_name, upload_bytes, upsert_bytes
+    from app.services.annotation_storage import get_project_image, _find_file_in_folder
     from app.api.routes.annotation import build_yolo_label
 
     require_admin(request)
@@ -2124,7 +2134,7 @@ async def admin_move_to_final(
                     classes_by_id[cid] = cidx
                     canonical_schema.append({"class_index": cidx, "class_name": cname})
         except Exception as parse_err:
-            logger.warning("Could not parse project_classes in move-to-final for project %s: %s", project_id, parse_err)
+            logger.warning("Could not parse project_classes while creating project %s: %s", project_name, parse_err)
     if not classes_by_id:
         classes_by_id = {0: 0}
         canonical_schema = [{"class_index": 0, "class_name": class_name.lower()}]
@@ -2253,15 +2263,6 @@ async def admin_move_to_final(
                 "application/json",
             )
 
-    def _folder_has_other_content(folder_id: str) -> bool:
-        children = service.files().list(
-            q=f"'{folder_id}' in parents and trashed = false",
-            spaces="drive",
-            pageSize=10,
-            fields="files(id,name)",
-        ).execute().get("files", [])
-        return len(children) > 0
-
     existing_folders: list[dict] = []
     page_token = None
     while True:
@@ -2311,17 +2312,11 @@ async def admin_move_to_final(
             break
 
         folder_schema = _read_folder_schema(folder_item["id"], folder_item.get("appProperties"))
-        if folder_schema == schema_signature:
+        if folder_schema == schema_signature or folder_schema is None:
             final_class_folder_id = folder_item["id"]
             final_class_folder_name = folder_item["name"]
             if not (folder_item.get("appProperties") or {}).get("classSchema"):
                 _write_folder_schema(final_class_folder_id)
-            break
-
-        if folder_schema is None and not _folder_has_other_content(folder_item["id"]):
-            final_class_folder_id = folder_item["id"]
-            final_class_folder_name = folder_item["name"]
-            _write_folder_schema(final_class_folder_id)
             break
 
     if final_class_folder_id is None:
@@ -2339,6 +2334,10 @@ async def admin_move_to_final(
         final_class_folder_id,
     )
 
+    existing_final_images = {
+        item["name"]: item for item in list_folder_files(service, final_images_folder_id)
+        if item.get("name")
+    }
     moved_count = 0
 
     for _img_id, item in image_map.items():
@@ -2365,35 +2364,58 @@ async def admin_move_to_final(
         )
 
         if label_text.strip():
-            save_yolo_label(
+            image_ext = Path(filename).suffix
+            base_target_name = filename if image_ext else f"{Path(filename).stem}.jpg"
+            existing_item = existing_final_images.get(base_target_name)
+            existing_props = (existing_item or {}).get("appProperties") or {}
+            same_source = (
+                existing_item is not None
+                and existing_props.get("sourceProjectId") == str(project_id)
+                and existing_props.get("sourceImageId") == str(_img_id)
+            )
+            if existing_item is not None and not same_source and existing_props.get("sourceImageId"):
+                image_target_name = f"p{int(project_id)}_{base_target_name}"
+                existing_item = existing_final_images.get(image_target_name)
+            else:
+                image_target_name = base_target_name
+
+            item_props = {
+                "sourceProjectId": str(project_id),
+                "sourceImageId": str(_img_id),
+            }
+            label_filename = f"{Path(image_target_name).stem}.txt"
+            upsert_bytes(
+                service,
+                label_filename,
+                label_text.encode("utf-8"),
                 final_labels_folder_id,
-                filename,
-                label_text,
+                mime_type="text/plain",
+                app_properties=item_props,
             )
 
-            # Copy / store corresponding image into shared admin/{class_name}/images folder
-            image_ext = Path(filename).suffix
-            image_target_name = filename if image_ext else f"{Path(filename).stem}.jpg"
-            existing_img_id = _find_file_in_folder(service, image_target_name, final_images_folder_id)
-            if not existing_img_id:
+            if not existing_item:
                 try:
-                    service.files().copy(
+                    created_copy = service.files().copy(
                         fileId=drive_file_id,
                         body={
                             "name": image_target_name,
                             "parents": [final_images_folder_id],
+                            "appProperties": item_props,
                         },
-                        fields="id,name",
+                        fields="id,name,appProperties",
                     ).execute()
-                except Exception:
+                    existing_final_images[image_target_name] = created_copy
+                except Exception as copy_err:
+                    logger.debug("Drive copy fallback to upload for %s: %s", image_target_name, copy_err)
                     if image_bytes:
-                        upload_bytes(
+                        new_id = upload_bytes(
                             service,
                             image_target_name,
                             image_bytes,
                             final_images_folder_id,
                             mime_type or "image/jpeg",
                         )
+                        existing_final_images[image_target_name] = {"id": new_id, "name": image_target_name, "appProperties": item_props}
 
             moved_count += 1
 
@@ -2402,44 +2424,6 @@ async def admin_move_to_final(
             status_code=400,
             detail="No saved annotations with coordinates found for this project to move to final.",
         )
-
-    def _list_all_drive_files(folder_id: str) -> list[dict]:
-        items: list[dict] = []
-        page_token = None
-        while True:
-            res = service.files().list(
-                q=f"'{folder_id}' in parents and trashed = false",
-                spaces="drive",
-                pageSize=1000,
-                pageToken=page_token,
-                fields="nextPageToken,files(id,name)",
-            ).execute()
-            items.extend(res.get("files", []))
-            page_token = res.get("nextPageToken")
-            if not page_token:
-                break
-        return items
-
-    # Ensure every image in admin/{class_name}/images has a matching .txt label in admin/{class_name}/labels
-    # without deleting files moved from other projects of the same class.
-    try:
-        final_labels_list = _list_all_drive_files(final_labels_folder_id)
-        all_label_stems = {
-            Path(f_item["name"]).stem
-            for f_item in final_labels_list
-            if f_item.get("name", "").lower().endswith(".txt")
-        }
-        final_images_list = _list_all_drive_files(final_images_folder_id)
-
-        for f_item in final_images_list:
-            f_name = f_item.get("name", "")
-            if Path(f_name).stem not in all_label_stems:
-                try:
-                    service.files().delete(fileId=f_item["id"]).execute()
-                except Exception as exc:
-                    logger.warning("Could not remove orphaned image %s from final folder: %s", f_item.get("id"), exc)
-    except Exception as exc:
-        logger.warning("Could not verify final Drive images against labels: %s", exc)
 
     return {
         "message": f"Successfully moved {moved_count} dataset items (images and labels) to final folder.",

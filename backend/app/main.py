@@ -14,10 +14,15 @@ from app.services.drive_oauth import router as drive_oauth_router
 from app.api.routes.annotation import router as annotation_router
 from app.api.routes.ai_annotation import router as ai_annotation_router
 from app.api.routes.admin_share import router as admin_share_router
+from app.api.routes.admin_training import router as admin_training_router
 from app.api.routes.model_testing import router as model_testing_router
+from app.services.training_service import recover_interrupted_training_jobs
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     run_migrations_and_seed()
+    recover_interrupted_training_jobs()
     yield
 
 
@@ -36,6 +41,7 @@ app.include_router(drive_oauth_router)
 app.include_router(annotation_router)
 app.include_router(ai_annotation_router)
 app.include_router(admin_share_router)
+app.include_router(admin_training_router)
 app.include_router(model_testing_router)
 
 default_cors_origins = "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173"

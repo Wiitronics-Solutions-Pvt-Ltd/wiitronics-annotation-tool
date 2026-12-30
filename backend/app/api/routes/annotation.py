@@ -568,9 +568,8 @@ def save_assigned_image_annotations(
                 label_text,
             )
         else:
-          
             service = get_drive_service()
-            escaped_name = label_filename.replace("\\\\", "\\\\\\\\").replace("'", "\\\\'")
+            escaped_name = label_filename.replace("\\", "\\\\").replace("'", "\\'")
             existing = service.files().list(
                 q=(
                     f"name = '{escaped_name}' "
@@ -581,11 +580,23 @@ def save_assigned_image_annotations(
                 pageSize=100,
                 fields="files(id,name)",
             ).execute().get("files", [])
+            deleted_count = 0
             for label_file in existing:
-                service.files().delete(fileId=label_file["id"]).execute()
+                try:
+                    service.files().update(
+                        fileId=label_file["id"],
+                        body={"trashed": True},
+                    ).execute()
+                    deleted_count += 1
+                except Exception as drive_err:
+                    logger.warning("Could not trash label file %s: %s", label_file["id"], drive_err)
+                    try:
+                        save_yolo_label(folders["labels_folder_id"], assigned["filename"], "")
+                    except Exception as clear_err:
+                        logger.warning("Could not clear label file for %s: %s", assigned["filename"], clear_err)
             label_result = {
                 "filename": label_filename,
-                "deleted": len(existing),
+                "deleted": deleted_count,
                 "saved": False,
             }
 

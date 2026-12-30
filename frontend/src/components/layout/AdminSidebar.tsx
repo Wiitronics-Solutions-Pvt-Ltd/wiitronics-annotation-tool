@@ -2,6 +2,7 @@ import {
   Activity,
   ChevronLeft,
   ChevronRight,
+  Cpu,
   FolderKanban,
   FolderPlus,
   LayoutDashboard,
@@ -10,7 +11,7 @@ import {
 import { WiitronicsLogo } from '../common/WiitronicsLogo'
 import ThemeToggle from './ThemeToggle'
 
-export type AdminPageName = 'dashboard' | 'projects' | 'create-project'
+export type AdminPageName = 'dashboard' | 'projects' | 'create-project' | 'training'
 
 type AdminSidebarProps = {
   activePage: AdminPageName
@@ -28,6 +29,7 @@ const adminNavigation = [
   { id: 'dashboard', label: 'Admin Dashboard', icon: LayoutDashboard },
   { id: 'projects', label: 'Manage Projects', icon: FolderKanban },
   { id: 'create-project', label: 'Create Project', icon: FolderPlus },
+  { id: 'training', label: 'Training', icon: Cpu },
 ] as const
 
 export default function AdminSidebar({

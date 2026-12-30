@@ -538,14 +538,120 @@ def create_admin_project_drive_folder(
     class_name: str | None = None,
 ) -> tuple[str, str]:
     """
-    Admin working project structure:
-      admin/{project_id}_{project_name}/images/
-      admin/{project_id}_{project_name}/labels/
+    Create/find working project folder inside the annotation class folder:
+      {ROOT}/{class_name}/{project_id}_{project_name}/images/
+      {ROOT}/{class_name}/{project_id}_{project_name}/labels/
+
+    Finalized datasets moved via Move to Final are stored separately under:
+      {ROOT}/admin/{class_name}/images/
+      {ROOT}/admin/{class_name}/labels/
     """
+    normalized_class = safe_name((class_name or "plates").strip().lower()) or "plates"
     service = get_drive_service()
-    admin_folder_id = find_or_create_folder(service, "admin", ROOT_FOLDER_ID)
+    class_folder_id = find_or_create_folder(service, normalized_class, ROOT_FOLDER_ID)
     project_folder_name = f"{int(project_id)}_{safe_name(project_name)}"
     project_folder_id = find_or_create_folder(
-        service, project_folder_name, admin_folder_id
+        service, project_folder_name, class_folder_id
     )
     return project_folder_id, project_folder_name
+
+
+def create_trained_model_version_folder(
+    service,
+    class_name: str,
+    version_tag: str,
+) -> tuple[str, str]:
+    """Create/find {ROOT}/train_model/{class_name}/{version_tag}/ folder on Drive."""
+    normalized_class = safe_name((class_name or "plates").strip().lower()) or "plates"
+    root_trained_id = find_or_create_folder(service, "train_model", ROOT_FOLDER_ID)
+    class_trained_id = find_or_create_folder(service, normalized_class, root_trained_id)
+    version_folder_id = find_or_create_folder(service, safe_name(version_tag), class_trained_id)
+    return version_folder_id, f"train_model/{normalized_class}/{version_tag}"
+
+
+def list_folder_files(service, folder_id: str) -> list[dict]:
+    """List non-trashed non-folder files directly inside a Drive folder."""
+    files: list[dict] = []
+    page_token = None
+    while True:
+        res = service.files().list(
+            q=(
+                f"'{folder_id}' in parents "
+                "and mimeType != 'application/vnd.google-apps.folder' "
+                "and trashed = false"
+            ),
+            spaces="drive",
+            pageSize=1000,
+            pageToken=page_token,
+            fields="nextPageToken,files(id,name,mimeType,size,appProperties)",
+        ).execute()
+        files.extend(res.get("files", []))
+        page_token = res.get("nextPageToken")
+        if not page_token:
+            break
+    return files
+
+
+def download_drive_file_bytes(service, file_id: str) -> bytes:
+    """Download raw bytes for a Google Drive file."""
+    content = service.files().get_media(fileId=file_id).execute()
+    return content if isinstance(content, bytes) else bytes(content)
+
+
+def upsert_bytes(
+    service,
+    filename: str,
+    data: bytes,
+    parent_folder_id: str,
+    mime_type: str = "application/octet-stream",
+    app_properties: dict[str, str] | None = None,
+) -> str:
+    """Create or replace a file by exact name inside parent_folder_id."""
+    clean_name = safe_name(filename)
+    escaped_name = clean_name.replace("\\", "\\\\").replace("'", "\\'")
+    existing = service.files().list(
+        q=f"name = '{escaped_name}' and '{parent_folder_id}' in parents and trashed = false",
+        spaces="drive",
+        pageSize=5,
+        fields="files(id,name)",
+    ).execute().get("files", [])
+
+    media = MediaIoBaseUpload(
+        io.BytesIO(data),
+        mimetype=mime_type,
+        resumable=True,
+    )
+
+    if existing:
+        file_id = existing[0]["id"]
+        update_kwargs: dict = {
+            "fileId": file_id,
+            "media_body": media,
+            "fields": "id,name,size",
+        }
+        if app_properties:
+            update_kwargs["body"] = {"appProperties": app_properties}
+        result = service.files().update(**update_kwargs).execute()
+        return result["id"]
+
+    body: dict = {"name": clean_name, "parents": [parent_folder_id]}
+    if app_properties:
+        body["appProperties"] = app_properties
+    result = service.files().create(
+        body=body,
+        media_body=media,
+        fields="id,name,size",
+    ).execute()
+    return result["id"]
+
+
+def make_drive_file_public_readonly(service, file_id: str) -> None:
+    """Grant 'anyone with link' read access so remote CUDA nodes can fetch via gdown."""
+    try:
+        service.permissions().create(
+            fileId=file_id,
+            body={"type": "anyone", "role": "reader"},
+            fields="id",
+        ).execute()
+    except Exception as exc:
+        logger.warning("Could not set public read permission on Drive file %s: %s", file_id, exc)

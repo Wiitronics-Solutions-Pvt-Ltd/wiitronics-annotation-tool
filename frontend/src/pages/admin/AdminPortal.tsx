@@ -6,6 +6,7 @@ import { useAppTheme } from '../../utils/theme'
 import '../../styles/Workspace.css'
 import AdminLoginPage from './AdminLoginPage'
 import AdminProjectPage from './AdminProjectPage'
+import AdminTrainingPage from './AdminTrainingPage'
 import AdminWorkspace from './AdminWorkspace'
 import WorkspacePage from '../projects/WorkspacePage'
 
@@ -28,7 +29,12 @@ const ADMIN_SHARE_PROJECT_KEY = 'wiitronics-admin-share-project-id'
 function getInitialAdminPage(): AdminPageName {
   try {
     const saved = sessionStorage.getItem(ADMIN_VIEW_KEY)
-    if (saved === 'projects' || saved === 'create-project' || saved === 'dashboard') {
+    if (
+      saved === 'projects' ||
+      saved === 'create-project' ||
+      saved === 'dashboard' ||
+      saved === 'training'
+    ) {
       return saved
     }
   } catch (err) {
@@ -221,6 +227,11 @@ export default function AdminPortal() {
             <AdminWorkspace
               onOpenWorkspace={(user) => setSelectedUser(user)}
               onOpenProjects={() => handleSidebarNavigate('projects')}
+              onSessionExpired={handleSessionExpired}
+            />
+          ) : adminPage === 'training' ? (
+            <AdminTrainingPage
+              onBack={() => handleSidebarNavigate('dashboard')}
               onSessionExpired={handleSessionExpired}
             />
           ) : (
